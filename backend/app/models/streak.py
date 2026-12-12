@@ -10,6 +10,9 @@ from app.db.base import Base
 
 class Streak(Base):
     __tablename__ = "streaks"
+    __table_args__ = (
+        UniqueConstraint("user_id", "group_id", name="uq_streak_user_group"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)

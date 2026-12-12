@@ -1,8 +1,10 @@
-from datetime import time
+from datetime import date, time
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.core.time_utils import today_in_timezone
 from app.db.session import get_db
+from app.models.user import UserPreference
 from app.modules.auth.router import get_current_user
 from app.models.routine import Routine
 from app.modules.routine.schemas import RoutineCreate
@@ -14,7 +16,15 @@ from sqlalchemy.orm import Session
 router = APIRouter(prefix="/routines", tags=["routines"])
 
 
-def _serialize(r: Routine) -> dict:
+def _user_today(db, user_id) -> "date":
+    prefs = db.execute(
+        select(UserPreference).where(UserPreference.user_id == user_id)
+    ).scalars().first()
+    return today_in_timezone(prefs.timezone if prefs else None)
+
+
+def _serialize(r: Routine, today=None) -> dict:
+    completed = bool(r.completed) and (today is None or r.last_completed_on == today)
     return {
         "id": str(r.id),
         "title": r.title,
@@ -23,7 +33,7 @@ def _serialize(r: Routine) -> dict:
         "notes": r.notes,
         "category": r.category,
         "xp": r.xp,
-        "completed": bool(r.completed),
+        "completed": completed,
         "completed_at": r.completed_at.isoformat() if r.completed_at else None,
         "last_completed_on": str(r.last_completed_on) if r.last_completed_on else None,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -34,7 +44,8 @@ def _serialize(r: Routine) -> dict:
 @router.get("")
 def list_routines(user=Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
     rows = db.execute(select(Routine).where(Routine.user_id == user.id)).scalars().all()
-    return [_serialize(r) for r in rows]
+    today = _user_today(db, user.id)
+    return [_serialize(r, today) for r in rows]
 
 
 @router.post("")
@@ -103,9 +114,8 @@ def update_routine(
             )
 
     result = None
+    today = _user_today(db, user.id)
     if "completed" in payload:
-        from app.models.user import UserPreference
-
         prefs = (
             db.execute(
                 select(UserPreference).where(UserPreference.user_id == user.id)
@@ -115,13 +125,13 @@ def update_routine(
         )
         tz = prefs.timezone if prefs else "UTC"
         result = apply_completion(
-            db, user, routine, bool(payload["completed"]), user_timezone=tz
+            db, user, routine, bool(payload["completed"]), today=today, user_timezone=tz
         )
     else:
         db.commit()
 
     db.refresh(routine)
-    payload_out = _serialize(routine)
+    payload_out = _serialize(routine, today)
     if result:
         payload_out.update(
             {

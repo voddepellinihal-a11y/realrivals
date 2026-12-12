@@ -66,9 +66,12 @@ check(
     hdrs.get("cache-control") or hdrs.get("Cache-Control"),
 )
 
-status, hdrs, raw = call("GET", f"/assets/{os.environ.get('ASSET_NAME', '')}") if os.environ.get("ASSET_NAME") else (0, {}, "")
-if status:
-    check("hashed asset is cached immutably", "immutable" in (hdrs.get("cache-control") or ""), hdrs.get("cache-control"))
+asset_name = os.environ.get("ASSET_NAME", "")
+if asset_name:
+    status, hdrs, raw = call("GET", f"/assets/{asset_name}")
+    check("hashed asset is cached immutably", status == 200 and "immutable" in (hdrs.get("cache-control") or ""), hdrs.get("cache-control"))
+else:
+    print("[SKIP] hashed asset caching (ASSET_NAME not set)")
 
 for path in ("/login", "/dashboard", "/onboarding"):
     status, _, raw = call("GET", path)
@@ -87,7 +90,9 @@ check("CORS allows the deployed origin", allow is not None, str(allow))
 # --- login with the generated production password -------------------------
 email = os.environ.get("TEST_EMAIL", "rival1@realliferivals.com")
 password = os.environ.get("TEST_PASSWORD", "")
-if password:
+if not password:
+    print("[SKIP] login/cookie checks (TEST_PASSWORD not set)")
+else:
     status, hdrs, body = call_json("POST", "/auth/login", {"email": email, "password": password})
     check("POST /auth/login with the production password", status == 200, f"status={status} {str(body)[:80]}")
     cookie = hdrs.get("set-cookie") or hdrs.get("Set-Cookie") or ""

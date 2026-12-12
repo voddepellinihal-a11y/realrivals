@@ -54,6 +54,11 @@ def list_challenges(user=Depends(get_current_user), db: Session = Depends(get_db
         ).order_by(Challenge.created_at.desc())
 
         items = db.execute(query).scalars().all()
+        # Pre-load target users into the session identity map so serializing a
+        # page of challenges does not issue one SELECT per opponent.
+        target_ids = {c.target_user_id for c in items if c.target_user_id}
+        if target_ids:
+            db.execute(select(User).where(User.id.in_(target_ids))).scalars().all()
         return [_serialize_challenge(c, db, user) for c in items]
     except Exception:
         return []
@@ -80,6 +85,17 @@ def create_challenge(payload: dict, user=Depends(get_current_user), db: Session 
     db.add(challenge)
     db.commit()
     db.refresh(challenge)
+    # The creator needs an assignment too, otherwise the client cannot submit
+    # proof or open the proof viewer for a challenge it just created.
+    db.add(ChallengeAssignment(
+        id=uuid4(),
+        challenge_id=challenge.id,
+        user_id=user.id,
+        group_id=challenge.group_id,
+        status="pending",
+        assigned_at=datetime.now(timezone.utc),
+    ))
+    db.commit()
     return _serialize_challenge(challenge, db, user)
 
 
@@ -257,9 +273,10 @@ def delete_challenge(id: str, user=Depends(get_current_user), db: Session = Depe
 
 @router.post("/{id}/publish")
 def publish_challenge(id: str, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    from app.modules.challenge.service import assert_can_edit
+
     challenge = db.get(Challenge, id)
-    if challenge is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    assert_can_edit(user, challenge)
     challenge.status = "ACTIVE"
     challenge.published_at = datetime.now(timezone.utc)
     db.commit()
@@ -268,9 +285,10 @@ def publish_challenge(id: str, user=Depends(get_current_user), db: Session = Dep
 
 @router.post("/{id}/assignments")
 def assign_challenge(id: str, payload: dict, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    from app.modules.challenge.service import assert_can_edit
+
     challenge = db.get(Challenge, id)
-    if challenge is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    assert_can_edit(user, challenge)
     user_ids = payload.get("user_ids") or []
     now = datetime.now(timezone.utc)
     for uid in user_ids:

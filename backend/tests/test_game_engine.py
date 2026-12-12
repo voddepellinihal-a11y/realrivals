@@ -112,8 +112,12 @@ class XpServiceTestCase(unittest.TestCase):
 
         self.assertTrue(result["awarded"])
         self.assertEqual(result["amount"], 100)
-        self.assertEqual(user.lifetime_xp, 100)
-        self.assertEqual(user.season_xp, 100)
+        self.assertEqual(result["lifetime_xp"], 100)
+        self.assertEqual(result["season_xp"], 100)
+        # The balance is updated with a database-side increment, not a stale
+        # Python read-modify-write, so the ORM attribute is a SQL expression.
+        self.assertIn("lifetime_xp", str(user.lifetime_xp))
+        self.assertIn("+", str(user.lifetime_xp))
         db.commit.assert_called_once()
 
 

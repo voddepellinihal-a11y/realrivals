@@ -21,17 +21,17 @@ export default function LeaderboardCard({
   return (
     <div className="rounded-2xl border border-brand-edge bg-brand-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-xl font-bold text-brand-accent">Leaderboard</h2>
-        <p className="text-[10px] uppercase tracking-widest text-slate-500">
+        <h2 className="text-xl font-medium text-white">Leaderboard</h2>
+        <p className="text-xs text-slate-400">
           Ranked by lifetime XP
         </p>
       </div>
 
       {loading ? (
-        <p className="mt-4 text-sm text-slate-500">Loading standings…</p>
+        <p className="mt-4 text-sm text-slate-400">Loading standings…</p>
       ) : entries.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-500">
-          No ranked players yet — finish a routine to claim the top spot.
+        <p className="mt-4 text-sm text-slate-400">
+          No ranked players yet — finish a routine to claim the top spot
         </p>
       ) : (
         <ol className="mt-4 border-t border-brand-edge">
@@ -40,12 +40,12 @@ export default function LeaderboardCard({
             return (
               <li
                 key={entry.user_id}
-                className={`flex items-center gap-3 border-b border-brand-edge py-2.5 last:border-b-0 ${
+                className={`flex items-center gap-3 border-b border-brand-edge py-3 last:border-b-0 ${
                   isMe ? "bg-brand-accent/5" : ""
                 }`}
               >
                 <span
-                  className={`w-6 shrink-0 text-center font-mono text-xs ${
+                  className={`w-6 shrink-0 text-center text-sm tabular-nums ${
                     entry.rank === 1 ? "text-brand-accent" : "text-slate-500"
                   }`}
                 >
@@ -57,17 +57,17 @@ export default function LeaderboardCard({
                   }`}
                 >
                   {entry.username}
-                  {isMe && <span className="ml-2 text-[10px] uppercase text-slate-500">you</span>}
+                  {isMe && <span className="ml-2 text-xs text-slate-400">you</span>}
                 </span>
                 {entry.streak > 0 && (
-                  <span className="shrink-0 font-mono text-xs text-slate-500">
+                  <span className="shrink-0 text-xs tabular-nums text-slate-400">
                     {entry.streak}d
                   </span>
                 )}
-                <span className="shrink-0 rounded-full bg-brand-edge px-2 py-0.5 text-[10px] font-bold uppercase text-slate-300">
+                <span className="shrink-0 text-xs tabular-nums text-slate-400">
                   Lv {entry.level}
                 </span>
-                <span className="w-20 shrink-0 text-right font-mono text-xs text-brand-accent">
+                <span className="w-20 shrink-0 text-right text-sm font-medium tabular-nums text-brand-accent">
                   {entry.xp} XP
                 </span>
               </li>

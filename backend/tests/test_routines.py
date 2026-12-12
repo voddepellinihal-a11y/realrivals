@@ -28,7 +28,7 @@ def make_routine(routine_id="routine-id", xp=25, completed=False):
     routine.xp = xp
     routine.completed = completed
     routine.completed_at = None
-    routine.last_completed_on = None
+    routine.last_completed_on = date(2026, 11, 10) if completed else None
     return routine
 
 

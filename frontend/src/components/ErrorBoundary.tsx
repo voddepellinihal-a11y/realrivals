@@ -31,13 +31,13 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     if (this.state.hasError) {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-brand-base p-6 text-slate-100">
-          <h1 className="text-2xl font-bold text-brand-accent">Something went wrong</h1>
+          <h1 className="text-2xl font-medium text-white">Something went wrong</h1>
           <p className="mt-4 max-w-md rounded-lg border border-brand-edge bg-brand-surface p-4 font-mono text-sm text-red-300">
             {this.state.error?.message || "Unknown error"}
           </p>
           <button
             onClick={this.handleReset}
-            className="mt-6 rounded-lg bg-brand-action px-6 py-3 font-bold text-white transition hover:bg-brand-action-dark"
+            className="mt-6 rounded-lg bg-brand-action px-6 py-3 font-medium text-white transition-colors hover:bg-brand-action-dark"
           >
             Try again
           </button>

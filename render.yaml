@@ -64,11 +64,13 @@ services:
           type: web
           envVarKey: RENDER_EXTERNAL_URL
       - key: CORS_ORIGINS
-        # The SPA and the API share one origin, so CORS is not strictly needed.
-        # "*" also covers a separate frontend host or a custom domain later.
-        # The auth cookies are SameSite=Lax, so they are not attached to
-        # cross-site requests.
-        value: "*"
+        # The SPA and the API share one origin. Credentials are enabled, so a
+        # wildcard would let any sibling origin read authenticated responses.
+        # Use the deployed origin explicitly; add custom domains here if needed.
+        fromService:
+          name: real-life-rivals
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

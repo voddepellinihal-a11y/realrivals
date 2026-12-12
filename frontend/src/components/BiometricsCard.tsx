@@ -18,7 +18,7 @@ interface BiometricsCardProps {
 }
 
 const inputCls =
-  "mt-1.5 w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-brand-accent focus:outline-none";
+  "mt-2 w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-sm text-white placeholder-slate-400";
 
 export default function BiometricsCard({
   height,
@@ -39,9 +39,9 @@ export default function BiometricsCard({
   return (
     <div className="rounded-2xl border border-brand-edge bg-brand-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-lg font-bold text-white">Personal Biometrics</h2>
-        <p className="text-[10px] uppercase tracking-widest text-slate-500">
-          Height · Weight · Target · BMI (live)
+        <h2 className="text-lg font-medium text-white">Personal biometrics</h2>
+        <p className="text-xs text-slate-400">
+          Height, weight, target and BMI
         </p>
       </div>
 
@@ -65,7 +65,7 @@ export default function BiometricsCard({
       <form onSubmit={onSubmit} className="mt-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label htmlFor="biometric-height" className="text-[10px] uppercase tracking-wider text-slate-500">
+            <label htmlFor="biometric-height" className="text-sm font-medium text-slate-300">
               Height (cm)
             </label>
             <input
@@ -79,7 +79,7 @@ export default function BiometricsCard({
             />
           </div>
           <div>
-            <label htmlFor="biometric-weight" className="text-[10px] uppercase tracking-wider text-slate-500">
+            <label htmlFor="biometric-weight" className="text-sm font-medium text-slate-300">
               Weight (kg)
             </label>
             <input
@@ -93,7 +93,7 @@ export default function BiometricsCard({
             />
           </div>
           <div>
-            <label htmlFor="biometric-target" className="text-[10px] uppercase tracking-wider text-slate-500">
+            <label htmlFor="biometric-target" className="text-sm font-medium text-slate-300">
               Target (kg)
             </label>
             <input
@@ -110,18 +110,18 @@ export default function BiometricsCard({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-brand-edge pt-4">
           <div className="flex items-center gap-3">
-            <span className="text-[10px] uppercase tracking-widest text-slate-500">BMI</span>
-            <span className="text-2xl font-extrabold tabular-nums text-brand-accent">{bmi ?? "—"}</span>
-            <span className="rounded-full bg-brand-accent/15 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-accent">
+            <span className="text-xs text-slate-400">BMI</span>
+            <span className="text-2xl font-medium tabular-nums text-brand-accent">{bmi ?? "—"}</span>
+            <span className="text-xs font-medium text-brand-accent">
               {bmiBadge}
             </span>
           </div>
           <button
             type="submit"
             disabled={busy}
-            className="rounded-lg border border-brand-action/30 bg-brand-action px-5 py-2 font-medium text-sm text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+            className="rounded-lg border border-brand-action/30 bg-brand-action px-5 py-2 font-medium text-sm text-white transition-colors hover:bg-brand-action-dark disabled:opacity-60"
           >
-            {busy ? "Saving…" : "Save Biometrics"}
+            {busy ? "Saving…" : "Save biometrics"}
           </button>
         </div>
       </form>

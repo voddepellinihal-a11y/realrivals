@@ -11,8 +11,14 @@ from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.models.submission import Submission
 from app.models.challenge import Challenge, ChallengeAssignment
+from app.modules.submission.status import PENDING_REVIEW
 
 router = APIRouter(prefix="/groups", tags=["groups"])
+
+
+def pending_submission_filter_sql() -> str:
+    """Return the shared status used by the pending-review query."""
+    return PENDING_REVIEW
 
 
 def _generate_invite_code() -> str:
@@ -72,22 +78,27 @@ def pending_reviews(group_id: str, user=Depends(get_current_user), db: Session =
             select(Submission, ChallengeAssignment, Challenge)
             .join(ChallengeAssignment, Submission.assignment_id == ChallengeAssignment.id)
             .join(Challenge, ChallengeAssignment.challenge_id == Challenge.id)
-            .where(Challenge.group_id == group_id, Submission.status == "submitted")
+            .where(Challenge.group_id == group_id, Submission.status == PENDING_REVIEW)
         )
         .all()
     )
 
+    visible = [(sub, assignment, challenge) for sub, assignment, challenge in pending_submissions
+               if sub.user_id != user.id]
+    submitter_ids = {sub.user_id for sub, _, _ in visible}
+    usernames = {}
+    if submitter_ids:
+        # One bulk load for the whole feed instead of one query per submitter.
+        rows = db.execute(select(User).where(User.id.in_(submitter_ids))).scalars().all()
+        usernames = {row.id: row.username for row in rows}
+
     result = []
-    for sub, assignment, challenge in pending_submissions:
-        # Skip own submissions
-        if sub.user_id == user.id:
-            continue
-        submitter = db.get(User, sub.user_id)
+    for sub, assignment, challenge in visible:
         result.append({
             "submission_id": str(sub.id),
             "assignment_id": str(sub.assignment_id),
             "challenge_title": challenge.title,
-            "submitter_username": submitter.username if submitter else "Unknown",
+            "submitter_username": usernames.get(sub.user_id, "Unknown"),
             "proof_url": sub.proof_url,
             "proof_type": sub.proof_type,
             "description": sub.description,

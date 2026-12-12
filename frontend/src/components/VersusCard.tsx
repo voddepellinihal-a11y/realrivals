@@ -42,19 +42,19 @@ export default function VersusCard({
   };
 
   return (
-    <div className="rounded-2xl border border-brand-action bg-brand-surface p-4">
+    <div className="rounded-2xl border border-brand-edge bg-brand-surface p-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full border border-brand-action bg-brand-action text-lg font-extrabold text-white">
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand-edge bg-brand-base text-base font-medium text-slate-100">
             {challenge.opponent_username?.[0]?.toUpperCase() ?? "?"}
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-widest text-slate-500">Rival vs You</p>
-            <h3 className="font-bold text-white">{challenge.title}</h3>
+            <p className="text-xs text-slate-400">Rival vs you</p>
+            <h3 className="font-medium text-white">{challenge.title}</h3>
           </div>
         </div>
         <div className="text-right">
-          <span className="rounded-full bg-brand-accent/15 px-3 py-1 text-xs font-bold text-brand-accent">
+          <span className="text-sm font-medium tabular-nums text-brand-accent">
             +{challenge.xp_reward} XP
           </span>
           <p className="mt-1 text-xs text-slate-500">{challenge.category}</p>
@@ -64,7 +64,7 @@ export default function VersusCard({
       {challenge.description && <p className="mt-3 text-sm text-slate-400">{challenge.description}</p>}
 
       <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-        <span className="rounded-full bg-brand-edge px-2 py-0.5">{challenge.proof_type} proof</span>
+        <span>{challenge.proof_type} proof</span>
         <span>vs {challenge.opponent_username}</span>
       </div>
 
@@ -74,14 +74,14 @@ export default function VersusCard({
             <button
               onClick={handleAccept}
               disabled={busy}
-              className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+              className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
             >
               {busy ? "Accepting…" : "Accept"}
             </button>
             <button
               onClick={() => onDecline?.(challenge.id)}
               disabled={busy}
-              className="flex-1 rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-bold text-slate-300 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-60"
+              className="flex-1 rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-60"
             >
               Decline
             </button>
@@ -95,9 +95,9 @@ export default function VersusCard({
         {isActive && (
           <button
             onClick={() => onViewProof?.(challenge.id)}
-            className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-action-dark"
+            className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-medium text-white transition hover:bg-brand-action-dark"
           >
-            View Rival&apos;s Proof
+            View rival&apos;s proof
           </button>
         )}
         {challenge.status === "DECLINED" && (
@@ -107,7 +107,7 @@ export default function VersusCard({
           <button
             onClick={() => onEdit(challenge)}
             aria-label={`Edit ${challenge.title}`}
-            className="rounded-lg border border-brand-action px-3 py-2 text-xs font-bold text-brand-action transition hover:bg-brand-action/10"
+            className="rounded-lg border border-brand-action px-3 py-2 text-xs font-medium text-brand-action transition hover:bg-brand-action/10"
           >
             Edit
           </button>

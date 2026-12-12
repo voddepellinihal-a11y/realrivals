@@ -1,7 +1,7 @@
-"""The seeded private accounts must not use source-code passwords in production.
+"""The seeded private accounts must never use source-code passwords.
 
 The repository is public, so a password baked into the source is a password
-everybody knows.  In production the two accounts must come from the
+everybody knows. Both accounts must come from the environment in every
 environment.
 """
 import os
@@ -22,11 +22,10 @@ class SeededAccountPasswordTestCase(unittest.TestCase):
         os.environ.pop("RIVAL1_PASSWORD", None)
         os.environ.pop("RIVAL2_PASSWORD", None)
 
-    def test_development_falls_back_to_the_known_local_passwords(self):
+    def test_development_does_not_invent_passwords(self):
         with patch.object(self.seed.settings, "ENVIRONMENT", "development"):
             p1, p2 = self.seed.account_passwords()
-        self.assertTrue(p1)
-        self.assertTrue(p2)
+        self.assertEqual((p1, p2), ("", ""))
 
     def test_production_uses_the_environment_passwords(self):
         os.environ["RIVAL1_PASSWORD"] = "env-password-one"
@@ -65,7 +64,9 @@ class SeededAccountPasswordTestCase(unittest.TestCase):
         self.assertTrue(verify_password("env-password-one", created[0].password_hash))
         self.assertTrue(verify_password("env-password-two", created[1].password_hash))
 
-    def test_development_still_seeds_the_known_local_accounts(self):
+    def test_development_seeds_only_from_environment_passwords(self):
+        os.environ["RIVAL1_PASSWORD"] = "env-password-one"
+        os.environ["RIVAL2_PASSWORD"] = "env-password-two"
         db = MagicMock()
         db.execute.return_value.scalar_one_or_none.return_value = None
 
@@ -75,12 +76,8 @@ class SeededAccountPasswordTestCase(unittest.TestCase):
 
         created = [call.args[0] for call in db.add.call_args_list]
         self.assertEqual(len(created), 2)
-        self.assertTrue(
-            verify_password(self.seed.DEV_RIVAL1_PASSWORD, created[0].password_hash)
-        )
-        self.assertTrue(
-            verify_password(self.seed.DEV_RIVAL2_PASSWORD, created[1].password_hash)
-        )
+        self.assertTrue(verify_password("env-password-one", created[0].password_hash))
+        self.assertTrue(verify_password("env-password-two", created[1].password_hash))
 
 
 if __name__ == "__main__":

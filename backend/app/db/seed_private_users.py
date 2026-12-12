@@ -3,11 +3,11 @@
 Creates 2 pre-seeded accounts (1 male, 1 female) if they do not already exist.
 Runs automatically on application startup.
 
-The account passwords come from the environment (``RIVAL1_PASSWORD`` /
-``RIVAL2_PASSWORD``).  In production they are **required** — a password baked
-into the source would be public knowledge as soon as the repository is
-public.  Development keeps the well-known local passwords so the app is usable
-out of the box.
+Both passwords come from ``RIVAL1_PASSWORD`` / ``RIVAL2_PASSWORD``. There is no
+source-code fallback: the repository is public, so a password in source is a
+password everyone knows. If the accounts already exist (for example in the
+shared Supabase database), this seeder never rewrites their hashes — an owner
+must rotate them explicitly with ``python -m app.db.rotate_seeded_passwords``.
 """
 import os
 import uuid
@@ -21,30 +21,20 @@ from app.models.user import User
 from app.models.user import UserPreference  # noqa: F401
 from app.modules.auth.security import hash_password
 
-#: Only used when ENVIRONMENT is not "production".
-DEV_RIVAL1_PASSWORD = "Rival1#2027!"
-DEV_RIVAL2_PASSWORD = "Rival2#2027!"
-
 
 def account_passwords() -> tuple:
-    """Return ``(password1, password2)`` for the two seeded accounts.
-
-    In production both must be provided through the environment.
-    """
-    p1 = os.environ.get("RIVAL1_PASSWORD", "")
-    p2 = os.environ.get("RIVAL2_PASSWORD", "")
-
-    if settings.is_production:
-        return p1, p2
-
-    return p1 or DEV_RIVAL1_PASSWORD, p2 or DEV_RIVAL2_PASSWORD
+    """Return ``(password1, password2)`` from the environment only."""
+    return (
+        os.environ.get("RIVAL1_PASSWORD", ""),
+        os.environ.get("RIVAL2_PASSWORD", ""),
+    )
 
 
 def seed_private_users():
     """Create the 2 pre-seeded private user accounts if they don't exist."""
     password1, password2 = account_passwords()
 
-    if settings.is_production and not (password1 and password2):
+    if not (password1 and password2):
         print(
             "Warning: RIVAL1_PASSWORD / RIVAL2_PASSWORD are not set — "
             "the private accounts were not seeded."
@@ -72,7 +62,10 @@ def seed_private_users():
             db.refresh(user1)
             print(f"Seeded User 1: {user1_email}")
         else:
-            print(f"User 1 already exists: {user1_email}")
+            print(
+                f"User 1 already exists: {user1_email}. "
+                "If its password must change, run app.db.rotate_seeded_passwords."
+            )
 
         # User 2: Female Account
         user2_email = "rival2@realliferivals.com"
@@ -93,12 +86,15 @@ def seed_private_users():
             db.refresh(user2)
             print(f"Seeded User 2: {user2_email}")
         else:
-            print(f"User 2 already exists: {user2_email}")
+            print(
+                f"User 2 already exists: {user2_email}. "
+                "If its password must change, run app.db.rotate_seeded_passwords."
+            )
 
         db.commit()
     except Exception as e:
         db.rollback()
-        print(f"Error seeding users: {e}")
+        print(f"Error seeding users: {type(e).__name__}")
     finally:
         db.close()
 

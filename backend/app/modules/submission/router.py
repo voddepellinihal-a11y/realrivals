@@ -1,10 +1,12 @@
 import base64
 import datetime
+import logging
 import uuid
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -15,8 +17,37 @@ from app.models.submission import Submission
 from app.models.user import User
 from app.models.verification_review import VerificationReview
 from app.models.xp_transaction import XpTransaction
+from app.core.time_utils import today_in_timezone
+from app.models.user import UserPreference
+from app.modules.submission.status import PENDING_REVIEW, APPROVED, REJECTED
+from app.modules.submission.validation import validate_proof_url
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
+logger = logging.getLogger(__name__)
+
+
+def load_owned_assignment(db: Session, user, assignment_id, challenge_id=None):
+    """Only the assigned user may submit, and only while the assignment is open."""
+    assignment = db.get(ChallengeAssignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+    if assignment.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Not your assignment")
+    if challenge_id is not None and str(assignment.challenge_id) != str(challenge_id):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Assignment does not belong to this challenge")
+    if assignment.status == "completed":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Assignment already completed")
+    return assignment
+
+
+def _user_timezone(db: Session, user_id) -> str:
+    prefs = db.execute(
+        select(UserPreference).where(UserPreference.user_id == user_id)
+    ).scalars().first()
+    return prefs.timezone if prefs and prefs.timezone else "UTC"
 
 
 @router.post("")
@@ -42,6 +73,8 @@ def create_submission(payload: dict, user=Depends(get_current_user), db: Session
         if not assignment_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="assignment_id is required")
 
+    load_owned_assignment(db, user, assignment_id, payload.get("challenge_id"))
+
     # Validate proof content based on type
     if proof_type == "text":
         if not proof_text:
@@ -50,7 +83,15 @@ def create_submission(payload: dict, user=Depends(get_current_user), db: Session
     elif proof_type in ("photo", "link"):
         if not proof_url:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="proof_url is required for photo/link proof")
-        stored_proof_url = proof_url
+        stored_proof_url = validate_proof_url(proof_url, proof_type)
+        if proof_type == "photo" and stored_proof_url.lower().startswith("data:") \
+                and len(stored_proof_url) > 1024:
+            # The database column is short by design: full media belongs in
+            # private object storage, which is not configured in this instance.
+            raise HTTPException(
+                status_code=413,
+                detail="Photo upload requires private object storage; please use a text or link proof",
+            )
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid proof_type. Use photo, text, or link")
 
@@ -64,7 +105,7 @@ def create_submission(payload: dict, user=Depends(get_current_user), db: Session
         proof_type=proof_type,
         proof_text=proof_text,
         description=description,
-        status="PENDING_REVIEW",
+        status=PENDING_REVIEW,
         submitted_at=datetime.now(timezone.utc),
     )
     db.add(submission)
@@ -79,33 +120,6 @@ def create_submission(payload: dict, user=Depends(get_current_user), db: Session
     }
 
 
-@router.post("/upload-url")
-def create_upload_url(payload: dict, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    assignment_id = payload.get("assignment_id")
-    if not assignment_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="assignment_id is required")
-
-    submission = Submission(
-        id=uuid.uuid4(),
-        assignment_id=assignment_id,
-        user_id=user.id,
-        attempt_number=1,
-        proof_url="",
-        proof_type="photo",
-        description=payload.get("description") or "",
-        status="PENDING_REVIEW",
-        submitted_at=datetime.now(timezone.utc),
-    )
-    db.add(submission)
-    db.commit()
-    db.refresh(submission)
-    return {
-        "submission_id": str(submission.id),
-        "upload_url": f"/api/objects/{submission.id}",
-        "proof_url": submission.proof_url,
-    }
-
-
 @router.post("/{submission_id}")
 def submit_proof(submission_id: str, payload: dict, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     submission = db.get(Submission, submission_id)
@@ -114,8 +128,9 @@ def submit_proof(submission_id: str, payload: dict, user=Depends(get_current_use
     if submission.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your submission")
     submission.proof_text = payload.get("proof_text") or submission.proof_text
-    submission.proof_url = payload.get("proof_url") or submission.proof_url
-    submission.status = "PENDING_REVIEW"
+    if payload.get("proof_url"):
+        submission.proof_url = validate_proof_url(payload["proof_url"], submission.proof_type)
+    submission.status = PENDING_REVIEW
     submission.submitted_at = datetime.now(timezone.utc)
     db.commit()
     return {"id": str(submission.id), "status": submission.status}
@@ -179,6 +194,15 @@ def submission_username(db: Session, user_id) -> str | None:
     return u.username if u else None
 
 
+def usernames_by_id(db: Session, user_ids) -> dict:
+    """Bulk-load usernames for a list endpoint (one query for the whole page)."""
+    ids = set(user_ids)
+    if not ids:
+        return {}
+    rows = db.execute(select(User).where(User.id.in_(ids))).scalars().all()
+    return {row.id: row.username for row in rows}
+
+
 @router.get("/challenge/{challenge_id}/submissions")
 def list_challenge_submissions(challenge_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)) -> list:
     challenge = db.get(Challenge, challenge_id)
@@ -203,9 +227,10 @@ def list_challenge_submissions(challenge_id: str, user=Depends(get_current_user)
         .all()
     )
 
+    usernames = usernames_by_id(db, [sub.user_id for sub in submissions])
     result = []
     for sub in submissions:
-        uname = submission_username(db, sub.user_id)
+        uname = usernames.get(sub.user_id)
         result.append({
             "id": str(sub.id),
             "challenge_id": challenge_id,
@@ -224,9 +249,16 @@ def list_challenge_submissions(challenge_id: str, user=Depends(get_current_user)
 
 @router.post("/{submission_id}/reviews")
 def review_submission(submission_id: str, payload: dict, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    submission = db.get(Submission, submission_id)
+    now = datetime.now(timezone.utc)
+    # Lock the submission so two reviewers cannot both pass the check below.
+    submission = db.execute(
+        select(Submission).where(Submission.id == submission_id).with_for_update()
+    ).scalar_one_or_none()
     if submission is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+
+    if submission.status not in (PENDING_REVIEW,):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission already reviewed")
 
     assignment = db.get(ChallengeAssignment, submission.assignment_id)
     if assignment is None:
@@ -234,16 +266,13 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
 
     challenge = db.get(Challenge, assignment.challenge_id)
 
-    # Users cannot review their own submissions
     if submission.user_id == user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot review your own submission")
 
-    # Check reviewer is an authorized participant (group member or direct rival)
     is_authorized = challenge_participant(db, user.id, assignment.challenge_id) or in_group(db, user.id, assignment.group_id)
     if not is_authorized:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to review this submission")
 
-    # Check if already reviewed
     existing_review = db.execute(
         select(VerificationReview).where(VerificationReview.submission_id == submission.id)
     ).scalar_one_or_none()
@@ -251,64 +280,53 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission already reviewed")
 
     decision = payload.get("decision")
-    if decision not in ("approved", "rejected"):
+    if decision not in (APPROVED, REJECTED):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Decision must be 'approved' or 'rejected'")
 
     comments = payload.get("comments") or ""
-
     review = VerificationReview(
         id=uuid.uuid4(),
         submission_id=submission.id,
         reviewer_id=user.id,
         decision=decision,
         comments=comments,
-        reviewed_at=datetime.now(timezone.utc),
+        reviewed_at=now,
     )
-    db.add(review)
-    submission.status = decision
 
     xp_awarded = 0
-    if decision == "approved":
-        existing_xp = db.execute(
-            select(XpTransaction).where(
-                XpTransaction.user_id == submission.user_id,
-                XpTransaction.source_type == "SUBMISSION_APPROVE",
-                XpTransaction.source_id == str(submission.id),
-            )
-        ).scalar_one_or_none()
-
-        if existing_xp is None:
-            base_xp = challenge.base_xp if challenge else 50
-            xp_txn = XpTransaction(
-                id=uuid.uuid4(),
-                user_id=submission.user_id,
-                amount=base_xp,
-                source_type="SUBMISSION_APPROVE",
-                source_id=str(submission.id),
-                created_at=datetime.now(timezone.utc),
-            )
-            db.add(xp_txn)
-            xp_awarded = base_xp
-
-            # Update user's lifetime/season XP and level
-            submitter = db.get(User, submission.user_id)
-            if submitter is not None:
-                submitter.lifetime_xp = (submitter.lifetime_xp or 0) + base_xp
-                submitter.season_xp = (submitter.season_xp or 0) + base_xp
-                # Recalculate level
-                from app.modules.game.services.level_service import calculate_level
-                submitter.level = calculate_level(submitter.lifetime_xp)
-
-            assignment.status = "completed"
-            assignment.completed_at = datetime.now(timezone.utc)
-
-            # Group-scoped streak row.  The logic lives in streak_service so it
-            # uses the model's real field names (current_count / longest_count).
+    try:
+        db.add(review)
+        submission.status = decision
+        if decision == APPROVED:
+            from app.modules.game.services.xp_service import award_xp
             from app.modules.game.services.streak_service import apply_streak_record
 
-            apply_streak_record(db, submission.user_id, assignment.group_id)
+            base_xp = challenge.base_xp if challenge else 50
+            award = award_xp(
+                db, submission.user_id, base_xp, "SUBMISSION_APPROVE",
+                submission.id, commit=False,
+            )
+            if award.get("awarded"):
+                xp_awarded = int(award.get("amount") or 0)
 
-    db.commit()
+            assignment.status = "completed"
+            assignment.completed_at = now
+            today = today_in_timezone(_user_timezone(db, submission.user_id))
+            apply_streak_record(db, submission.user_id, assignment.group_id, today=today)
+        db.commit()
+    except IntegrityError:
+        # The unique review/ledger constraints decide the first valid review.
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission already reviewed")
+
+    # Achievements are checked only after the review is committed. A failure
+    # here must not undo an already-approved submission.
+    try:
+        from app.modules.game.services.achievement_service import check_and_unlock_achievements
+        check_and_unlock_achievements(db, submission.user_id, "submission_approved")
+    except Exception as exc:
+        logger.error("Achievement check failed after review: %s", type(exc).__name__)
+
     return {
         "review_id": str(review.id),
         "submission_id": str(submission.id),

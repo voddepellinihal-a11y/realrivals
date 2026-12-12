@@ -3,14 +3,15 @@ from datetime import datetime, timedelta, timezone
 import uuid
 
 import jwt
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
 from app.modules.auth import schemas, security
+from app.modules.auth.rate_limit import check_rate_limit
 from app.models.auth import AuthSession, EmailVerificationToken, PasswordResetToken
 from app.models.user import User, UserPreference
 
@@ -22,6 +23,10 @@ user_router = APIRouter(prefix="/user", tags=["user"])
 
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
+# One generic response for every case, so the endpoint cannot be used to learn
+# which email addresses exist or whether SMTP is configured.
+GENERIC_RESET_MESSAGE = "If an account exists, a password reset email has been sent."
+GENERIC_VERIFICATION_MESSAGE = "If an account exists, a verification email has been sent."
 # Signing key comes from the environment (Render generates one); the fallback
 # in Settings is development-only.
 JWT_SECRET_KEY = settings.JWT_SECRET_KEY
@@ -67,7 +72,8 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str,
     )
 
 
-def _create_session(db: Session, user_id: uuid.UUID) -> AuthSession:
+def _create_session(db: Session, user_id: uuid.UUID) -> tuple[AuthSession, str]:
+    """Create one session and return the exact raw token used for its cookie."""
     refresh_token = security.generate_token()
     expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     session = AuthSession(
@@ -79,7 +85,7 @@ def _create_session(db: Session, user_id: uuid.UUID) -> AuthSession:
     db.add(session)
     db.commit()
     db.refresh(session)
-    return session
+    return session, refresh_token
 
 
 def get_current_user(
@@ -95,7 +101,7 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid access token")
 
     user = db.get(User, user_id)
-    if user is None:
+    if user is None or not user.is_active or not user.email_verified:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
 
@@ -115,29 +121,12 @@ def login(payload: schemas.LoginRequest, response: Response, db: Session = Depen
     if user is None or not security.verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    if not user.email_verified:
+    if not user.email_verified or not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Email not verified")
 
     access_token = _create_access_token(user.id)
-    session = _create_session(db, user.id)
-    response.set_cookie(
-        "access_token",
-        access_token,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        path="/",
-    )
-    response.set_cookie(
-        "refresh_token",
-        security.generate_token(),
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=int((session.expires_at - datetime.now(timezone.utc)).total_seconds()),
-        path="/",
-    )
+    session, refresh_token = _create_session(db, user.id)
+    _set_auth_cookies(response, access_token, refresh_token, session.expires_at)
 
     return {
         "user": {
@@ -173,40 +162,41 @@ def refresh(response: Response, refresh_token: str | None = Cookie(default=None)
     if not refresh_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token")
 
+    now = datetime.now(timezone.utc)
     token_hash = security.hash_token(refresh_token)
     session = (
         db.execute(select(AuthSession).where(AuthSession.refresh_token_hash == token_hash))
         .scalars()
         .first()
     )
-    if session is None or session.revoked_at is not None or session.expires_at < datetime.now(timezone.utc):
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+    if session.revoked_at is not None or session.expires_at < now:
+        # A revoked token presented again is replay: kill the whole family.
+        db.execute(
+            update(AuthSession)
+            .where(AuthSession.user_id == session.user_id, AuthSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
-    session.revoked_at = datetime.now(timezone.utc)
-    db.commit()
+    # Conditional update makes rotation single-winner under concurrency.
+    claimed = db.execute(
+        update(AuthSession)
+        .where(AuthSession.id == session.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    if getattr(claimed, "rowcount", 0) != 1:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
-    new_session = _create_session(db, session.user_id)
+    new_session, new_refresh_token = _create_session(db, session.user_id)
     access_token = _create_access_token(session.user_id)
-    response.set_cookie(
-        "access_token",
-        access_token,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        path="/",
-    )
-    response.set_cookie(
-        "refresh_token",
-        security.generate_token(),
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=int((new_session.expires_at - datetime.now(timezone.utc)).total_seconds()),
-        path="/",
-    )
+    _set_auth_cookies(response, access_token, new_refresh_token, new_session.expires_at)
 
     user = db.get(User, session.user_id)
+    if user is None or not user.is_active or not user.email_verified:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
     return {
         "user": {
             "id": str(user.id),
@@ -237,101 +227,109 @@ def verify_email(payload: schemas.VerifyEmailRequest, db: Session = Depends(get_
 
 
 @router.post("/resend-verification")
-def resend_verification(payload: schemas.ResendVerificationRequest, db: Session = Depends(get_db)) -> dict:
+def resend_verification(
+    payload: schemas.ResendVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    check_rate_limit(f"verify:{request.client.host if request.client else 'unknown'}:{payload.email}")
     user = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
-    if user is None:
-        # Generic response to prevent account enumeration
-        return {"message": "If an account exists, a verification email has been sent."}
-    if user.email_verified:
-        return {"message": "Email already verified"}
+    if user is None or user.email_verified:
+        return {"message": GENERIC_VERIFICATION_MESSAGE}
 
-    # Generate new verification token
     raw_token = security.generate_token()
-    token_hash = security.hash_token(raw_token)
     db.add(
         EmailVerificationToken(
             user_id=user.id,
-            token_hash=token_hash,
+            token_hash=security.hash_token(raw_token),
             expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
         )
     )
     db.commit()
 
-    # Send verification email
     try:
         from app.services.email import send_verification_email
         email_sent = send_verification_email(payload.email, raw_token)
     except Exception as e:
         logger.error("Email service error during resend: %s", type(e).__name__)
         email_sent = False
-
-    if email_sent:
-        return {"message": "Verification email sent."}
-    else:
-        logger.warning("Email not sent for %s — SMTP not configured or delivery failed", payload.email)
-        return {
-            "message": "Email service not configured — use the token below to verify.",
-            "verification_token": raw_token,
-        }
+    if not email_sent:
+        logger.warning("Verification email not delivered (SMTP unavailable or failed)")
+    return {"message": GENERIC_VERIFICATION_MESSAGE}
 
 
 @router.post("/forgot-password")
-def forgot_password(payload: schemas.ForgotPasswordRequest, db: Session = Depends(get_db)) -> dict:
+def forgot_password(
+    payload: schemas.ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    check_rate_limit(f"reset:{request.client.host if request.client else 'unknown'}:{payload.email}")
     user = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
     if user is None:
-        # Generic response to prevent account enumeration
-        return {"message": "If an account exists, a password reset email has been sent."}
+        return {"message": GENERIC_RESET_MESSAGE}
 
-    # Generate reset token
     raw_token = security.generate_token()
-    token_hash = security.hash_token(raw_token)
     db.add(
         PasswordResetToken(
             user_id=user.id,
-            token_hash=token_hash,
+            token_hash=security.hash_token(raw_token),
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
         )
     )
     db.commit()
 
-    # Send password reset email
     try:
         from app.services.email import send_password_reset_email
         email_sent = send_password_reset_email(payload.email, raw_token)
     except Exception as e:
         logger.error("Email service error during password reset: %s", type(e).__name__)
         email_sent = False
-
-    if email_sent:
-        return {"message": "Password reset email sent."}
-    else:
-        logger.warning("Email not sent for %s — SMTP not configured or delivery failed", payload.email)
-        return {
-            "message": "Password reset email service not configured — use the token below.",
-            "reset_token": raw_token,
-        }
+    if not email_sent:
+        logger.warning("Password reset email not delivered (SMTP unavailable or failed)")
+    return {"message": GENERIC_RESET_MESSAGE}
 
 
 @router.post("/reset-password")
 def reset_password(payload: schemas.ResetPasswordRequest, db: Session = Depends(get_db)) -> dict:
+    now = datetime.now(timezone.utc)
     token_hash = security.hash_token(payload.token)
     token = (
         db.execute(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
         .scalars()
         .first()
     )
-    if token is None or token.used_at is not None or token.expires_at < datetime.now(timezone.utc):
+    if token is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
+
+    # Conditional update makes token consumption single-use under concurrency.
+    consumed = db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.id == token.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .values(used_at=now)
+    )
+    if getattr(consumed, "rowcount", 0) != 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
 
     user = db.get(User, token.user_id)
     user.password_hash = security.hash_password(payload.password)
-    token.used_at = datetime.now(timezone.utc)
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == token.user_id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
     db.commit()
     return {"message": "Password reset successfully"}
 
 
 @router.post("/onboarding")
 def complete_onboarding(payload: schemas.OnboardingRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    if user.profile_setup_complete:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Onboarding already complete")
     # Check if username is taken by another user
     existing = db.execute(
         select(User).where(User.username == payload.username, User.id != user.id)
@@ -349,6 +347,11 @@ def complete_onboarding(payload: schemas.OnboardingRequest, user: User = Depends
             pass
     user.profile_setup_complete = True
     user.updated_at = datetime.now(timezone.utc)
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=user.updated_at)
+    )
 
     # Update user preferences (timezone)
     prefs = db.execute(
@@ -380,6 +383,31 @@ def complete_onboarding(payload: schemas.OnboardingRequest, user: User = Depends
             "profile_setup_complete": user.profile_setup_complete,
         },
     }
+
+
+@router.post("/change-password")
+def change_password(
+    payload: schemas.ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    response: Response = None,
+) -> dict:
+    """Authenticated password change: prove the old password, then revoke sessions."""
+    if not security.verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Current password is incorrect")
+    now = datetime.now(timezone.utc)
+    user.password_hash = security.hash_password(payload.new_password)
+    user.updated_at = now
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.commit()
+    if response is not None:
+        response.delete_cookie("access_token", path="/")
+        response.delete_cookie("refresh_token", path="/")
+    return {"message": "Password changed. Please sign in again."}
 
 
 @router.post("/logout-all")

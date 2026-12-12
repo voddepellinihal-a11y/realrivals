@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { safeProofUrl } from "../lib/proofUrl";
+import { CheckIcon, XIcon } from "./icons";
 
 interface Submission {
   id: string;
@@ -30,6 +32,21 @@ const statusCls = (status: string) => {
       return "bg-brand-action/20 text-brand-action";
     default:
       return "bg-brand-edge text-slate-300";
+  }
+};
+
+const statusLabel = (status: string) => {
+  switch (status) {
+    case "PENDING_REVIEW":
+      return "Pending review";
+    case "approved":
+    case "APPROVED":
+      return "Approved";
+    case "rejected":
+    case "REJECTED":
+      return "Rejected";
+    default:
+      return status;
   }
 };
 
@@ -74,6 +91,14 @@ export default function ProofPreviewModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [challengeId]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   const review = async (submissionId: string, decision: "approved" | "rejected") => {
     setActionBusy(`${submissionId}-${decision}`);
     try {
@@ -91,38 +116,40 @@ export default function ProofPreviewModal({
   const mySubmissions = submissions.filter((s) => s.is_me);
 
   const renderProof = (s: Submission) => {
-    if (s.proof_type === "photo" && s.proof_url) {
-      // If it's a data URL (base64), show it as an image.
-      const isDataUrl = s.proof_url.startsWith("data:");
-      if (isDataUrl) {
-        return (
-          <img
-            src={s.proof_url}
-            alt="proof"
-            className="max-h-80 w-full rounded-lg border border-brand-edge object-contain bg-black/40"
-          />
-        );
-      }
+    const safe = safeProofUrl(s.proof_url, s.proof_type);
+    if (safe.kind === "image") {
+      return (
+        <img
+          src={safe.url}
+          alt="proof"
+          className="max-h-80 w-full rounded-lg border border-brand-edge object-contain bg-black/40"
+        />
+      );
+    }
+    if (safe.kind === "invalid" && s.proof_url) {
+      return <p className="text-sm text-red-400">Proof link was blocked because it is unsafe</p>;
+    }
+    if (s.proof_type === "photo" && safe.kind === "link") {
       return (
         <a
           className="text-brand-accent underline"
-          href={s.proof_url}
+          href={safe.url}
           target="_blank"
-          rel="noreferrer"
+          rel="noreferrer noopener"
         >
           Open proof photo
         </a>
       );
     }
-    if (s.proof_type === "link" && s.proof_url) {
+    if (s.proof_type === "link" && safe.kind === "link") {
       return (
         <a
           className="break-all text-brand-accent underline"
-          href={s.proof_url}
+          href={safe.url}
           target="_blank"
-          rel="noreferrer"
+          rel="noreferrer noopener"
         >
-          {s.proof_url}
+          {safe.url}
         </a>
       );
     }
@@ -133,20 +160,25 @@ export default function ProofPreviewModal({
         </pre>
       );
     }
-    return <p className="text-sm text-slate-400">No proof submitted yet.</p>;
+    return <p className="text-sm text-slate-400">No proof submitted yet</p>;
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-brand-edge bg-brand-surface p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={challengeTitle ? `Proof for ${challengeTitle}` : "Proof"}
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-brand-edge bg-brand-surface p-6"
+      >
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-xl font-bold text-brand-accent">Proof of Work</h2>
+            <h2 className="text-xl font-medium text-white">Proof of work</h2>
             <p className="text-xs text-slate-400">{challengeTitle ?? challengeId}</p>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg border border-brand-edge px-3 py-2 text-sm text-slate-300 transition hover:border-brand-action hover:text-white"
+            className="rounded-lg border border-brand-edge px-3 py-2 text-sm text-slate-300 transition-colors hover:border-brand-edge-strong hover:text-white"
           >
             Close
           </button>
@@ -162,11 +194,11 @@ export default function ProofPreviewModal({
         {!loading && (
           <div className="mt-5 space-y-6">
             <section>
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-brand-accent">
-                Your Submission
+              <h3 className="text-sm font-medium text-slate-200">
+                Your submission
               </h3>
               {mySubmissions.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-500">You haven't submitted proof yet.</p>
+                <p className="mt-2 text-sm text-slate-400">You haven&rsquo;t submitted proof yet</p>
               ) : (
                 mySubmissions.map((s) => (
                   <div
@@ -175,8 +207,8 @@ export default function ProofPreviewModal({
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-slate-500">{s.username}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${statusCls(s.status)}`}>
-                        {s.status}
+                      <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${statusCls(s.status)}`}>
+                        {statusLabel(s.status)}
                       </span>
                     </div>
                     <div className="mt-2">{renderProof(s)}</div>
@@ -186,11 +218,11 @@ export default function ProofPreviewModal({
             </section>
 
             <section>
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-brand-action">
-                Rival&apos;s Proof
+              <h3 className="text-sm font-medium text-slate-200">
+                Rival&rsquo;s proof
               </h3>
               {rivalSubmissions.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-500">Rival hasn't submitted proof yet.</p>
+                <p className="mt-2 text-sm text-slate-400">Rival hasn&rsquo;t submitted proof yet</p>
               ) : (
                 rivalSubmissions.map((s) => (
                   <div
@@ -199,8 +231,8 @@ export default function ProofPreviewModal({
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-slate-500">{s.username}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${statusCls(s.status)}`}>
-                        {s.status}
+                      <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${statusCls(s.status)}`}>
+                        {statusLabel(s.status)}
                       </span>
                     </div>
                     <div className="mt-2">{renderProof(s)}</div>
@@ -209,16 +241,20 @@ export default function ProofPreviewModal({
                         <button
                           onClick={() => review(s.id, "approved")}
                           disabled={actionBusy !== null}
-                          className="flex-1 rounded-lg bg-brand-accent px-3 py-2 text-xs font-bold text-brand-base transition hover:bg-brand-accent-soft disabled:opacity-60"
+                          aria-label={`Approve proof from ${s.username}`}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-brand-accent px-3 py-2 text-xs font-medium text-brand-base transition-colors hover:bg-brand-accent-soft disabled:opacity-60"
                         >
-                          ✅ Approve (+XP)
+                          <CheckIcon size={14} />
+                          Approve
                         </button>
                         <button
                           onClick={() => review(s.id, "rejected")}
                           disabled={actionBusy !== null}
-                          className="flex-1 rounded-lg border border-red-500/40 px-3 py-2 text-xs font-bold text-red-300 transition hover:bg-red-500/10 disabled:opacity-60"
+                          aria-label={`Reject proof from ${s.username}`}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-red-500/40 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/10 disabled:opacity-60"
                         >
-                          ❌ Reject
+                          <XIcon size={14} />
+                          Reject
                         </button>
                       </div>
                     )}

@@ -17,10 +17,14 @@ HAS_BUILD = os.path.isfile(os.path.join(DIST, "index.html"))
 API_PATHS = ("/auth/does-not-exist", "/challenges/nope", "/routines/nope", "/game/nope")
 
 
+class SpaBuildTestCase(unittest.TestCase):
+    def test_frontend_build_is_present(self):
+        self.assertTrue(HAS_BUILD, "frontend/dist/index.html must be built before backend tests")
+
+
 class SpaRoutingTestCase(unittest.TestCase):
     """Client-side routes must serve index.html, not 404."""
 
-    @unittest.skipUnless(HAS_BUILD, "frontend/dist not built")
     def test_client_routes_serve_the_spa(self):
         client = TestClient(app)
         # "/routines" is deliberately absent: it is a real API endpoint
@@ -39,7 +43,6 @@ class SpaRoutingTestCase(unittest.TestCase):
         self.assertNotIn("<div id=\"root\">", response.text)
         self.assertIn(response.status_code, (200, 401))
 
-    @unittest.skipUnless(HAS_BUILD, "frontend/dist not built")
     def test_index_is_served_at_the_root(self):
         client = TestClient(app)
         response = client.get("/")
@@ -61,13 +64,11 @@ class SpaRoutingTestCase(unittest.TestCase):
 
 
 class StaticAssetTestCase(unittest.TestCase):
-    @unittest.skipUnless(HAS_BUILD, "frontend/dist not built")
     def test_index_html_is_never_cached(self):
         client = TestClient(app)
         response = client.get("/")
         self.assertIn("no-cache", response.headers.get("cache-control", ""))
 
-    @unittest.skipUnless(HAS_BUILD, "frontend/dist not built")
     def test_hashed_assets_are_cached_immutably(self):
         assets = os.path.join(DIST, "assets")
         if not os.path.isdir(assets):
@@ -82,23 +83,27 @@ class StaticAssetTestCase(unittest.TestCase):
 
 
 class CorsTestCase(unittest.TestCase):
-    def test_preflight_is_allowed_across_origins(self):
+    def test_preflight_is_allowed_for_a_configured_origin(self):
         client = TestClient(app)
         response = client.options(
             "/auth/login",
             headers={
-                "Origin": "https://real-life-rivals.onrender.com",
+                "Origin": "http://localhost:5173",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "content-type",
             },
         )
-        self.assertIn(response.status_code, (200, 400))
-        self.assertIn("access-control-allow-origin", {k.lower() for k in response.headers})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("access-control-allow-origin"),
+                         "http://localhost:5173")
 
-    def test_simple_request_carries_the_allow_origin_header(self):
+    def test_allow_origin_header_is_present_only_for_allowed_origins(self):
         client = TestClient(app)
-        response = client.get("/health", headers={"Origin": "https://example.com"})
-        self.assertIn("access-control-allow-origin", {k.lower() for k in response.headers})
+        allowed = client.get("/health", headers={"Origin": "http://localhost:5173"})
+        denied = client.get("/health", headers={"Origin": "https://evil.example.com"})
+        self.assertEqual(allowed.headers.get("access-control-allow-origin"),
+                         "http://localhost:5173")
+        self.assertNotIn("access-control-allow-origin", {k.lower() for k in denied.headers})
 
 
 class EnvironmentWiringTestCase(unittest.TestCase):

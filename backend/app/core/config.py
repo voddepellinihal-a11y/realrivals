@@ -1,12 +1,14 @@
 import os
+import secrets
 from typing import List
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-#: Used only when no JWT_SECRET_KEY is supplied (local development).
-#: It is deliberately obvious and long enough to avoid PyJWT's key-length warning.
-DEV_JWT_SECRET = "dev-only-insecure-secret-change-me-in-production"
+#: A published constant would let anyone forge tokens on a dev/staging
+#: deployment. Generate a fresh per-process key instead when none is supplied.
+def _ephemeral_dev_secret() -> str:
+    return secrets.token_urlsafe(32)
 
 
 class Settings(BaseSettings):
@@ -33,8 +35,12 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
 
-    # Comma separated list of allowed origins.  "*" allows every domain.
-    CORS_ORIGINS: str = "*"
+    # Explicit origins only.  Credentials are enabled on the CORS middleware,
+    # so a wildcard would let any site read authenticated responses.
+    CORS_ORIGINS: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:8000,http://127.0.0.1:8000"
+    )
 
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -69,7 +75,13 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> List[str]:
         origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
-        return origins or ["*"]
+        if any(origin == "*" for origin in origins):
+            raise ValueError(
+                "CORS_ORIGINS='*' is not allowed while cookie credentials are enabled"
+            )
+        if self.FRONTEND_URL and self.FRONTEND_URL not in origins:
+            origins.append(self.FRONTEND_URL)
+        return origins
 
     @model_validator(mode="after")
     def _validate_secrets(self):
@@ -92,7 +104,7 @@ class Settings(BaseSettings):
                     "JWT_SECRET_KEY must be at least 32 bytes when ENVIRONMENT=production"
                 )
         elif not self.JWT_SECRET_KEY:
-            self.JWT_SECRET_KEY = DEV_JWT_SECRET
+            self.JWT_SECRET_KEY = _ephemeral_dev_secret()
         return self
 
 

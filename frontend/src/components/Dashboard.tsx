@@ -3,6 +3,7 @@ import VersusCard from "./VersusCard";
 import ProofPreviewModal from "./ProofPreviewModal";
 import BiometricsCard from "./BiometricsCard";
 import LeaderboardCard, { type LeaderboardEntry } from "./LeaderboardCard";
+import { CheckIcon, FlameIcon, PlusIcon, SwordsIcon } from "./icons";
 
 type Routine = {
   id?: string;
@@ -210,9 +211,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         const [profileData, gameData, routinesData, challengesData, versusData] = await Promise.all([
           api("/auth/me").catch(() => null),
           api("/game/profile").catch(() => null),
-          api("/routines").catch(() => []),
-          api("/challenges").catch(() => []),
-          api("/challenges/versus").catch(() => []),
+          api("/routines"),
+          api("/challenges"),
+          api("/challenges/versus"),
         ]);
         const merged = mergeProfile(profileData, gameData);
         if (merged) {
@@ -387,12 +388,17 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
   /** Re-read the challenge lists from the server (source of truth). */
   const refreshChallenges = async () => {
-    const [challengesData, versusData] = await Promise.all([
-      api("/challenges").catch(() => []),
-      api("/challenges/versus").catch(() => []),
-    ]);
-    setChallenges(Array.isArray(challengesData) ? challengesData : []);
-    setVersusChallenges(Array.isArray(versusData) ? versusData : []);
+    try {
+      const [challengesData, versusData] = await Promise.all([
+        api("/challenges"),
+        api("/challenges/versus"),
+      ]);
+      setChallenges(Array.isArray(challengesData) ? challengesData : []);
+      setVersusChallenges(Array.isArray(versusData) ? versusData : []);
+    } catch (err) {
+      // Keep the existing list instead of wiping it after a transient failure.
+      setError(err instanceof Error ? err.message : "Failed to refresh challenges");
+    }
   };
 
   /** Reload the standings. */
@@ -573,8 +579,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const { currentLevelXP, nextLevelXP, progressPercent } = resolveProgress(profile, lifetimeXP, level);
   const streak = profile?.current_streak ?? 0;
   const displayName = profile?.username ?? "Player";
-  const gender = (profile?.gender ?? "").toLowerCase();
-  const avatarSymbol = gender === "female" ? "♀️" : gender === "male" ? "♂️" : "🧍";
+  const avatarInitial = displayName.trim().charAt(0).toUpperCase() || "P";
   const heightCm = profile?.height_cm ?? null;
   const weightKg = profile?.weight_kg ?? null;
   const targetWeightKg = profile?.target_weight_kg ?? null;
@@ -584,6 +589,20 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   useEffect(() => {
     const interval = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setShowRoutineModal(false);
+      setShowChallengeModal(false);
+      setShowRivalModal(false);
+      setShowProofModal(false);
+      setShowPreviewModal(false);
+      setEditingChallenge(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const seasonTarget = new Date("2027-01-01T00:00:00Z");
   const seasonDiff = Math.max(seasonTarget.getTime() - now.getTime(), 0);
@@ -602,21 +621,22 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="mx-auto max-w-7xl px-6 py-5">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-brand-action bg-brand-action text-2xl">
-                {avatarSymbol}
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand-edge bg-brand-base text-sm font-medium text-slate-200">
+                {avatarInitial}
               </div>
               <div>
-                <h1 className="text-2xl font-extrabold tracking-wide text-white">{displayName}</h1>
-                <p className="text-xs uppercase tracking-widest text-slate-400">Rival · Level {level}</p>
+                <h1 className="text-2xl font-medium text-white">{displayName}</h1>
+                <p className="text-sm text-slate-400">Rival · Level {level}</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="rounded-full border border-brand-accent bg-brand-accent/10 px-4 py-2 text-xs font-bold text-brand-accent">
-                🔥 {streak} Day Streak
+              <span className="flex items-center gap-1.5 text-sm font-medium text-brand-accent">
+                <FlameIcon size={16} />
+                {streak} day streak
               </span>
-              <div className="flex items-center gap-2 rounded-full border border-brand-edge bg-brand-base px-4 py-2">
-                <span className="text-[10px] uppercase text-slate-400">Season</span>
-                <span className="font-mono text-xs font-bold text-brand-accent">
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span>Season ends in</span>
+                <span className="font-medium tabular-nums text-slate-200">
                   {cdDays}d {String(cdHours).padStart(2, "0")}:{String(Math.floor((seasonDiff % 3600000) / 60000)).padStart(2, "0")}:{String(Math.floor((seasonDiff % 60000) / 1000)).padStart(2, "0")}
                 </span>
               </div>
@@ -626,30 +646,43 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               >
                 Routines
               </button>
+              <button
+                onClick={async () => {
+                  try {
+                    await api("/auth/logout", {}, "POST");
+                  } catch {
+                    // Still leave the UI even if the server call failed.
+                  } finally {
+                    onNavigate("login");
+                  }
+                }}
+                className="rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-semibold text-slate-300 hover:border-brand-action hover:text-white"
+              >
+                Log out
+              </button>
             </div>
           </div>
 
-          {/* Dynamic XP Progress Bar */}
-          <div className="mt-5">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-slate-400">
-              <span>Level {level} → {level + 1}</span>
-              <span>{lifetimeXP} XP earned · {currentLevelXP}/{nextLevelXP} XP</span>
+          {/* XP progress lane */}
+          <div className="mt-6">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Level {level} to {level + 1}</span>
+              <span className="tabular-nums">{lifetimeXP.toLocaleString()} XP earned · {currentLevelXP.toLocaleString()} / {nextLevelXP.toLocaleString()} XP</span>
             </div>
-            <div className="relative mt-2 h-5 w-full rounded-full border border-brand-edge-strong bg-brand-base">
+            <div className="relative mt-3 h-2 w-full rounded-md bg-brand-edge">
               <div
-                className="h-full rounded-full bg-brand-accent transition-all duration-700"
-                style={{ width: `${progressPercent}%` }}
+                className="absolute inset-y-0 left-0 w-full origin-left rounded-md bg-brand-accent transition-transform duration-500"
+                style={{ transform: `scaleX(${progressPercent / 100})` }}
               />
-              {/* Gender avatar anchored to progress */}
               <div
-                className="absolute -top-2 flex h-9 w-9 items-center justify-center rounded-full border-2 border-brand-accent bg-brand-base text-lg transition-all duration-700"
-                style={{ left: `calc(${progressPercent}% - 18px)` }}
+                className="absolute top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-brand-accent bg-brand-surface text-xs font-medium text-brand-accent"
+                style={{ left: `${progressPercent}%` }}
                 title={`${progressPercent.toFixed(1)}% to next level`}
               >
-                {avatarSymbol}
+                {avatarInitial}
               </div>
             </div>
-            <p className="mt-1 text-[10px] text-slate-500">{progressPercent.toFixed(1)}% to next level</p>
+            <p className="mt-2 text-xs tabular-nums text-slate-400">{progressPercent.toFixed(1)}% to next level</p>
           </div>
         </div>
       </header>
@@ -661,22 +694,22 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             onClick={() => setShowRoutineModal(true)}
             className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-brand-action/30 bg-brand-action px-5 py-3 font-medium text-sm text-white transition hover:bg-brand-action-dark"
           >
-            <span aria-hidden="true" className="w-4 text-center leading-none">+</span>
-            Add Routine
+            <PlusIcon size={16} />
+            Add routine
           </button>
           <button
             onClick={() => setShowChallengeModal(true)}
             className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-brand-action/30 bg-brand-action px-5 py-3 font-medium text-sm text-white transition hover:bg-brand-action-dark"
           >
-            <span aria-hidden="true" className="w-4 text-center leading-none">+</span>
-            Create Challenge
+            <PlusIcon size={16} />
+            Create challenge
           </button>
           <button
             onClick={() => setShowRivalModal(true)}
             className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-brand-action/30 bg-brand-action px-5 py-3 font-medium text-sm text-white transition hover:bg-brand-action-dark"
           >
-            <span aria-hidden="true" className="w-4 text-center leading-none">⚔️</span>
-            Challenge a Rival
+            <SwordsIcon size={16} />
+            Challenge a rival
           </button>
         </div>
 
@@ -717,14 +750,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Routines */}
           <div className="rounded-2xl border border-brand-edge bg-brand-surface p-5">
-            <h2 className="text-xl font-bold text-brand-accent">Today's Routines</h2>
-            <p className="mt-1 text-xs text-slate-500">Tick one off to earn XP</p>
+            <h2 className="text-xl font-medium text-white">Today&rsquo;s routines</h2>
+            <p className="mt-1 text-sm text-slate-400">Tick one off to earn XP</p>
             <div className="mt-4 space-y-3">
-              {routines.length === 0 && <p className="text-sm text-slate-500">No routines yet. Add one to get started!</p>}
+              {routines.length === 0 && <p className="text-sm text-slate-400">No routines yet — add one to get started</p>}
               {routines.map((r, i) => (
                 <div
                   key={r?.id ?? i}
-                  className={`flex items-center gap-3 rounded-xl border border-brand-edge bg-brand-base p-4 ${r?.completed ? "opacity-60" : ""}`}
+                  className={`flex items-center gap-3 rounded-lg border border-brand-edge bg-brand-base p-4 ${r?.completed ? "opacity-60" : ""}`}
                 >
                   <button
                     onClick={() => toggleRoutine(r)}
@@ -736,22 +769,22 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                         : "border-slate-600 hover:border-brand-accent"
                     }`}
                   >
-                    {r?.completed ? "✓" : ""}
+                    {r?.completed ? <CheckIcon size={14} /> : ""}
                   </button>
                   <div className="flex-1">
                     <p className={`font-medium text-slate-100 ${r?.completed ? "line-through text-slate-500" : ""}`}>
                       {r?.title ?? "Untitled"}
                     </p>
-                    <div className="mt-1 flex flex-wrap gap-2">
+                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                       {r?.category && (
-                        <span className="rounded-full bg-brand-accent/15 px-2 py-0.5 text-[10px] text-brand-accent">
+                        <span className="font-medium text-brand-accent">
                           {r.category}
                         </span>
                       )}
                       {r?.time && (
-                        <span className="rounded-full bg-brand-edge px-2 py-0.5 text-[10px] text-slate-400">{r.time}</span>
+                        <span className="tabular-nums text-slate-400">{r.time}</span>
                       )}
-                      <span className="rounded-full bg-brand-accent/15 px-2 py-0.5 text-[10px] font-semibold text-brand-accent">
+                      <span className="font-medium tabular-nums text-brand-accent">
                         +{r?.xp ?? 25} XP
                       </span>
                     </div>
@@ -760,7 +793,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                     onClick={() => removeRoutine(r)}
                     disabled={busyRoutineId === r?.id}
                     aria-label={`Remove ${r?.title ?? "routine"}`}
-                    className="rounded-lg border border-brand-edge px-2.5 py-1.5 text-xs font-bold text-slate-400 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-50"
+                    className="rounded-lg border border-brand-edge px-2.5 py-1.5 text-xs font-medium text-slate-400 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-50"
                   >
                     Remove
                   </button>
@@ -771,30 +804,30 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
           {/* Daily Challenges */}
           <div className="rounded-2xl border border-brand-edge bg-brand-surface p-5">
-            <h2 className="text-xl font-bold text-brand-action">Active Daily Challenges</h2>
-            <p className="mt-1 text-xs text-slate-500">Complete challenges to earn XP</p>
+            <h2 className="text-xl font-medium text-white">Active daily challenges</h2>
+            <p className="mt-1 text-sm text-slate-400">Complete challenges to earn XP</p>
             <div className="mt-4 space-y-3">
-              {challenges.length === 0 && <p className="text-sm text-slate-500">No challenges yet. Create one to get started!</p>}
+              {challenges.length === 0 && <p className="text-sm text-slate-400">No challenges yet — create one to get started</p>}
               {challenges.map((c, i) => (
-                <div key={c?.id ?? i} className="rounded-xl border border-brand-edge bg-brand-base p-4">
+                <div key={c?.id ?? i} className="rounded-lg border border-brand-edge bg-brand-base p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h3 className="font-semibold text-slate-100">{c?.title ?? "Untitled"}</h3>
-                      {c?.description && <p className="mt-1 text-xs text-slate-500">{c.description}</p>}
+                      <h3 className="font-medium text-slate-100">{c?.title ?? "Untitled"}</h3>
+                      {c?.description && <p className="mt-1 text-xs text-slate-400">{c.description}</p>}
                     </div>
-                    <span className="shrink-0 rounded-full bg-brand-accent/15 px-2 py-0.5 text-xs font-bold text-brand-accent">
+                    <span className="shrink-0 text-sm font-medium tabular-nums text-brand-accent">
                       +{c?.base_xp ?? 40} XP
                     </span>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <span className="rounded-full bg-brand-edge px-2 py-0.5 text-[10px] text-slate-400">
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                    <span>
                       {c?.category ?? "general"}
                     </span>
-                    <span className="rounded-full bg-brand-edge px-2 py-0.5 text-[10px] text-slate-400">
+                    <span>
                       {c?.difficulty ?? "medium"}
                     </span>
                     {(c?.proof_required || c?.proof_type) && (
-                      <span className="rounded-full bg-brand-action/20 px-2 py-0.5 text-[10px] text-brand-action">
+                      <span className="font-medium text-brand-action">
                         Proof: {c?.proof_required ?? c?.proof_type}
                       </span>
                     )}
@@ -802,22 +835,22 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       onClick={() => openSubmitProof(c)}
-                      className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-action-dark"
+                      className="flex-1 rounded-lg bg-brand-action px-4 py-2 text-xs font-medium text-white transition hover:bg-brand-action-dark"
                     >
-                      Submit Proof
+                      Submit proof
                     </button>
                     <button
                       onClick={() => c?.id && openPreviewProof(c.id, c.title)}
-                      className="flex-1 rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-bold text-slate-300 transition hover:border-brand-action hover:text-white"
+                      className="flex-1 rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-brand-action hover:text-white"
                     >
-                      View Proof
+                      View proof
                     </button>
                     {c?.created_by_me && (
                       <>
                         <button
                           onClick={() => openEditChallenge(c)}
                           aria-label={`Edit ${c?.title ?? "challenge"}`}
-                          className="rounded-lg border border-brand-action px-3 py-2 text-xs font-bold text-brand-action transition hover:bg-brand-action/10"
+                          className="rounded-lg border border-brand-action px-3 py-2 text-xs font-medium text-brand-action transition hover:bg-brand-action/10"
                         >
                           Edit
                         </button>
@@ -825,7 +858,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                           onClick={() => removeChallenge(c)}
                           disabled={busyChallengeId === c?.id}
                           aria-label={`Remove ${c?.title ?? "challenge"}`}
-                          className="rounded-lg border border-brand-edge px-3 py-2 text-xs font-bold text-slate-400 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-50"
+                          className="rounded-lg border border-brand-edge px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-red-500/60 hover:text-red-300 disabled:opacity-50"
                         >
                           Remove
                         </button>
@@ -841,11 +874,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Versus Battles */}
       <div className="mx-auto max-w-7xl px-6 pb-12">
-        <h2 className="text-2xl font-bold text-brand-action">⚔️ Rival vs Rival Battles</h2>
-        <p className="mt-1 text-xs text-slate-500">Direct head-to-head challenges</p>
+        <h2 className="text-2xl font-medium text-white">Rival vs rival battles</h2>
+        <p className="mt-1 text-sm text-slate-400">Direct head-to-head challenges</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {versusChallenges.length === 0 && (
-            <p className="text-sm text-slate-500">No rival battles yet. Challenge a rival to get started!</p>
+            <p className="text-sm text-slate-400">No rival battles yet — challenge a rival to get started</p>
           )}
           {versusChallenges.map((vc) => (
             <VersusCard
@@ -880,22 +913,24 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Add Routine Modal */}
       {showRoutineModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
-            <h2 className="text-xl font-bold text-brand-accent">Add Daily Routine</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Add daily routine" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Add daily routine</h2>
             <form className="mt-6 space-y-4" onSubmit={handleCreateRoutine}>
               <input
                 type="text"
                 required
                 value={routineTitle}
                 onChange={(e) => setRoutineTitle(e.target.value)}
+                aria-label="Routine title"
                 placeholder="e.g. 30-min workout"
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-accent focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
               />
               <select
+                aria-label="Routine category"
                 value={routineCategory}
                 onChange={(e) => setRoutineCategory(e.target.value)}
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-accent focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
               >
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -905,9 +940,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               </select>
               <div className="grid grid-cols-2 gap-4">
                 <select
+                  aria-label="Routine XP"
                   value={routineXp}
                   onChange={(e) => setRoutineXp(Number(e.target.value))}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-accent focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 >
                   <option value={10}>Easy (+10 XP)</option>
                   <option value={25}>Medium (+25 XP)</option>
@@ -915,9 +951,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 </select>
                 <input
                   type="time"
+                  aria-label="Routine time"
                   value={routineTime}
                   onChange={(e) => setRoutineTime(e.target.value)}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-accent focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 />
               </div>
               <div className="flex gap-3 pt-2">
@@ -931,9 +968,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <button
                   type="submit"
                   disabled={routineBusy}
-                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-bold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
-                  {routineBusy ? "Adding…" : "Add Routine"}
+                  {routineBusy ? "Adding…" : "Add routine"}
                 </button>
               </div>
             </form>
@@ -943,30 +980,33 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Create Challenge Modal */}
       {showChallengeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
-            <h2 className="text-xl font-bold text-brand-action">Create Daily Challenge</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Create daily challenge" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Create daily challenge</h2>
             <form className="mt-6 space-y-4" onSubmit={handleCreateChallenge}>
               <input
                 type="text"
                 required
                 value={challengeTitle}
                 onChange={(e) => setChallengeTitle(e.target.value)}
+                aria-label="Challenge title"
                 placeholder="e.g. 30-min run"
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-action focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
               />
               <textarea
+                aria-label="Challenge description"
                 value={challengeDesc}
                 onChange={(e) => setChallengeDesc(e.target.value)}
                 rows={3}
                 placeholder="What should participants do?"
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-action focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
               />
               <div className="grid grid-cols-2 gap-4">
                 <select
+                  aria-label="Challenge category"
                   value={challengeCategory}
                   onChange={(e) => setChallengeCategory(e.target.value)}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -975,9 +1015,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   ))}
                 </select>
                 <select
+                  aria-label="Challenge XP"
                   value={challengeXp}
                   onChange={(e) => setChallengeXp(Number(e.target.value))}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 >
                   <option value={20}>Easy (+20 XP)</option>
                   <option value={40}>Medium (+40 XP)</option>
@@ -986,9 +1027,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 </select>
               </div>
               <select
+                aria-label="Proof type"
                 value={challengeProof}
                 onChange={(e) => setChallengeProof(e.target.value)}
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
               >
                 {PROOF_TYPES.map((p) => (
                   <option key={p} value={p}>
@@ -1007,9 +1049,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <button
                   type="submit"
                   disabled={challengeBusy}
-                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-bold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
-                  {challengeBusy ? "Creating…" : "Create Challenge"}
+                  {challengeBusy ? "Creating…" : "Create challenge"}
                 </button>
               </div>
             </form>
@@ -1019,40 +1061,43 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Edit Challenge Modal */}
       {editingChallenge && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-brand-action bg-brand-surface p-6">
-            <h2 className="text-xl font-bold text-brand-action">Edit Challenge</h2>
-            <p className="mt-1 text-xs text-slate-500">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Edit challenge" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Edit challenge</h2>
+            <p className="mt-1 text-xs text-slate-400">
               {editingChallenge.title} · only you can change this
             </p>
             <form className="mt-6 space-y-4" onSubmit={handleSaveChallengeEdit}>
               <div>
-                <label className="text-[10px] uppercase text-slate-500">Title</label>
+                <label htmlFor="edit-challenge-title" className="text-sm font-medium text-slate-300">Title</label>
                 <input
+                  id="edit-challenge-title"
                   type="text"
                   required
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-action focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="text-[10px] uppercase text-slate-500">Description</label>
+                <label htmlFor="edit-challenge-description" className="text-sm font-medium text-slate-300">Description</label>
                 <textarea
+                  id="edit-challenge-description"
                   value={editDesc}
                   onChange={(e) => setEditDesc(e.target.value)}
                   rows={3}
                   placeholder="What should participants do?"
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-action focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[10px] uppercase text-slate-500">Category</label>
+                  <label htmlFor="edit-challenge-category" className="text-sm font-medium text-slate-300">Category</label>
                   <select
+                    id="edit-challenge-category"
                     value={editCategory}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -1062,11 +1107,12 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase text-slate-500">Difficulty</label>
+                  <label htmlFor="edit-challenge-difficulty" className="text-sm font-medium text-slate-300">Difficulty</label>
                   <select
+                    id="edit-challenge-difficulty"
                     value={editDifficulty}
                     onChange={(e) => setEditDifficulty(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                   >
                     {["easy", "medium", "hard", "expert"].map((d) => (
                       <option key={d} value={d}>
@@ -1078,21 +1124,23 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[10px] uppercase text-slate-500">XP reward</label>
+                  <label htmlFor="edit-challenge-xp" className="text-sm font-medium text-slate-300">XP reward</label>
                   <input
+                    id="edit-challenge-xp"
                     type="number"
                     min={0}
                     value={editXp}
                     onChange={(e) => setEditXp(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase text-slate-500">Proof type</label>
+                  <label htmlFor="edit-challenge-proof" className="text-sm font-medium text-slate-300">Proof type</label>
                   <select
+                    id="edit-challenge-proof"
                     value={editProof}
                     onChange={(e) => setEditProof(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                   >
                     {PROOF_TYPES.map((p) => (
                       <option key={p} value={p}>
@@ -1113,9 +1161,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <button
                   type="submit"
                   disabled={editBusy}
-                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-bold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
-                  {editBusy ? "Saving…" : "Save Changes"}
+                  {editBusy ? "Saving…" : "Save changes"}
                 </button>
               </div>
             </form>
@@ -1125,14 +1173,15 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Challenge a Rival Modal */}
       {showRivalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-brand-action bg-brand-surface p-6">
-            <h2 className="text-xl font-bold text-brand-action">⚔️ Challenge a Rival</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Challenge a rival" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Challenge a rival</h2>
             <form className="mt-6 space-y-4" onSubmit={handleCreateRivalChallenge}>
               <select
+                aria-label="Rival"
                 value={rivalTarget}
                 onChange={(e) => setRivalTarget(e.target.value)}
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
               >
                 <option value="rival2">rival2</option>
                 <option value="higuys">higuys</option>
@@ -1143,23 +1192,26 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 required
                 value={rivalTitle}
                 onChange={(e) => setRivalTitle(e.target.value)}
+                aria-label="Challenge title"
                 placeholder="e.g. Morning Sprint"
-                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-action focus:outline-none"
+                className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
               />
               <div className="grid grid-cols-2 gap-4">
                 <select
+                  aria-label="Proof type"
                   value={rivalProof}
                   onChange={(e) => setRivalProof(e.target.value)}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 >
                   <option value="photo">Photo</option>
                   <option value="text">Text</option>
                   <option value="link">Link</option>
                 </select>
                 <select
+                  aria-label="Challenge XP"
                   value={rivalXp}
                   onChange={(e) => setRivalXp(Number(e.target.value))}
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:border-brand-action focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white focus:outline-none"
                 >
                   <option value={50}>+50 XP</option>
                   <option value={100}>+100 XP</option>
@@ -1178,9 +1230,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <button
                   type="submit"
                   disabled={rivalBusy}
-                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-extrabold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
-                  {rivalBusy ? "Sending…" : "⚔️ Send Challenge"}
+                  {rivalBusy ? "Sending…" : "Send challenge"}
                 </button>
               </div>
             </form>
@@ -1190,18 +1242,19 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
       {/* Submit Proof Modal */}
       {showProofModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
-            <h2 className="text-xl font-bold text-brand-accent">Submit Proof</h2>
-            <p className="text-xs text-slate-500">{proofChallengeTitle}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Submit proof" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Submit proof</h2>
+            <p className="text-xs text-slate-400">{proofChallengeTitle}</p>
             <form className="mt-6 space-y-4" onSubmit={handleSubmitProof}>
               <div className="flex gap-2">
                 {(["photo", "text", "link"] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
+                    aria-pressed={proofType === t}
                     onClick={() => setProofType(t)}
-                    className={`flex-1 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                    className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition ${
                       proofType === t
                         ? "border-brand-action bg-brand-action/20 text-white"
                         : "border-brand-edge text-slate-400 hover:border-brand-edge-strong"
@@ -1215,6 +1268,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <>
                   <input
                     type="file"
+                    aria-label="Proof photo"
                     accept="image/*"
                     onChange={handleProofFileChange}
                     className="w-full text-xs text-slate-400 file:mr-3 file:rounded-md file:border file:border-brand-edge file:bg-brand-base file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-300"
@@ -1230,19 +1284,21 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                     type="text"
                     value={proofUrl}
                     onChange={(e) => setProofUrl(e.target.value)}
+                    aria-label="Proof image URL"
                     placeholder="Or paste image URL"
-                    className="w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-white placeholder-slate-600 focus:border-brand-accent focus:outline-none"
+                    className="w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-white placeholder-slate-400 focus:outline-none"
                   />
                 </>
               )}
               {proofType === "text" && (
                 <textarea
                   required
+                  aria-label="Proof text"
                   rows={4}
                   value={proofText}
                   onChange={(e) => setProofText(e.target.value)}
                   placeholder="e.g. 100 push-ups in 4 sets"
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-600 focus:border-brand-accent focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
                 />
               )}
               {proofType === "link" && (
@@ -1251,8 +1307,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   required
                   value={proofUrl}
                   onChange={(e) => setProofUrl(e.target.value)}
+                  aria-label="Proof link"
                   placeholder="https://strava.com/activities/..."
-                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-white placeholder-slate-600 focus:border-brand-accent focus:outline-none"
+                  className="w-full rounded-lg border border-brand-edge bg-brand-base px-3 py-2 text-white placeholder-slate-400 focus:outline-none"
                 />
               )}
               <div className="flex gap-3 pt-2">
@@ -1266,9 +1323,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <button
                   type="submit"
                   disabled={submitProofBusy}
-                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-bold text-white transition hover:bg-brand-action-dark disabled:opacity-60"
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
-                  {submitProofBusy ? "Submitting…" : "Submit Proof"}
+                  {submitProofBusy ? "Submitting…" : "Submit proof"}
                 </button>
               </div>
             </form>

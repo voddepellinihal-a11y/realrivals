@@ -3,17 +3,17 @@
 
 /* ------------------------------------------------------------------ */
 /* Brand palette                                                       */
-/*   Background      Deep Charcoal / Slate   #18181B                  */
-/*   Cards           Midnight Navy            #0F172A                  */
-/*   Borders         Flat, no glow            #1E293B                  */
-/*   XP + accents    Vivid Amber / Yellow     #F59E0B  &  #FFFFFF      */
-/*   Actions         Deep Slate Blue          #3B82F6                  */
+/*   Background      Graphite                  #141415                 */
+/*   Cards           Raised graphite           #1C1C1F                 */
+/*   Borders         Flat hairlines            #2B2B30                 */
+/*   XP + accents    Vivid Amber               #F59E0B                 */
+/*   Actions         Slate Blue                #3B82F6                 */
 /* ------------------------------------------------------------------ */
 @theme {
-  --color-brand-base: #18181b;
-  --color-brand-surface: #0f172a;
-  --color-brand-edge: #1e293b;
-  --color-brand-edge-strong: #334155;
+  --color-brand-base: #141415;
+  --color-brand-surface: #1c1c1f;
+  --color-brand-edge: #2b2b30;
+  --color-brand-edge-strong: #3f3f46;
   --color-brand-accent: #f59e0b;
   --color-brand-accent-soft: #fbbf24;
   --color-brand-accent-dim: #b45309;
@@ -34,8 +34,8 @@
   body,
   #root {
     min-height: 100%;
-    background-color: #18181b;
-    color: #e2e8f0;
+    background-color: #141415;
+    color: #ededed;
   }
 
   body {
@@ -47,12 +47,18 @@
   }
 
   ::selection {
-    background-color: rgba(59, 130, 246, 0.4);
+    background-color: rgba(245, 158, 11, 0.35);
   }
 
   /* Flat scrollbars to match the flat, glow-free look */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #334155 transparent;
+    scrollbar-color: #3f3f46 transparent;
   }
+}
+
+/* Visible keyboard focus on every interactive element. */
+:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
 }

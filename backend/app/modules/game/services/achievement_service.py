@@ -1,14 +1,18 @@
+import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import distinct, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.achievement import Achievement, UserAchievement
+from app.models.submission import Submission
 from app.models.user import User
+from app.models.verification_review import VerificationReview
+from app.models.xp_transaction import XpTransaction
 from .xp_service import award_xp
 
 
-# Default achievements to seed
 DEFAULT_ACHIEVEMENTS = [
     {"slug": "first_submission", "title": "First Step", "description": "Complete your first challenge", "category": "milestone", "condition_type": "FIRST_SUBMISSION", "condition_value": 1, "xp_reward": 50},
     {"slug": "streak_3", "title": "Getting Started", "description": "Reach a 3-day streak", "category": "streak", "condition_type": "STREAK_X", "condition_value": 3, "xp_reward": 30},
@@ -24,72 +28,105 @@ DEFAULT_ACHIEVEMENTS = [
 def seed_achievements(db: Session):
     """Seed default achievements if they don't exist."""
     for ach in DEFAULT_ACHIEVEMENTS:
-        existing = db.execute(select(Achievement).where(Achievement.slug == ach["slug"])).scalar_one_or_none()
+        existing = db.execute(
+            select(Achievement).where(Achievement.slug == ach["slug"])
+        ).scalar_one_or_none()
         if existing is None:
-            achievement = Achievement(
+            db.add(Achievement(
+                id=uuid.uuid4(),
                 slug=ach["slug"],
+                name=ach["title"],
                 title=ach["title"],
                 description=ach["description"],
                 category=ach["category"],
                 condition_type=ach["condition_type"],
                 condition_value=ach["condition_value"],
                 xp_reward=ach["xp_reward"],
-            )
-            db.add(achievement)
+                icon_url="",
+                condition_config={},
+                asset_url="",
+            ))
     db.commit()
 
 
-def check_and_unlock_achievements(db: Session, user_id, trigger_event: str):
-    """Check and unlock achievements for a user based on trigger event."""
+def should_unlock(achievement, user, trigger_event: str, approved_count, routine_days) -> bool:
+    """Pure condition check over authoritative state.
+
+    ``trigger_event`` is kept for callers and logs; a condition is re-evaluated
+    on every event so a late XP/streak update can still unlock an achievement.
+    """
+    condition = achievement.condition_type
+    target = achievement.condition_value or 0
+    if condition == "FIRST_SUBMISSION":
+        return (approved_count or 0) >= max(1, target)
+    if condition == "STREAK_X":
+        return (user.current_streak or 0) >= target
+    if condition == "XP_MILESTONE":
+        return (user.lifetime_xp or 0) >= target
+    if condition == "ROUTINE_MASTER":
+        return (routine_days or 0) >= target
+    return False
+
+
+def _approved_count(db: Session, user_id) -> int:
+    return db.execute(
+        select(func.count())
+        .select_from(Submission)
+        .join(VerificationReview, VerificationReview.submission_id == Submission.id)
+        .where(Submission.user_id == user_id, VerificationReview.decision == "approved")
+    ).scalar() or 0
+
+
+def _routine_days(db: Session, user_id) -> int:
+    return db.execute(
+        select(func.count(distinct(XpTransaction.source_id)))
+        .where(XpTransaction.user_id == user_id,
+               XpTransaction.source_type == "ROUTINE_COMPLETE")
+    ).scalar() or 0
+
+
+def check_and_unlock_achievements(db: Session, user_id, trigger_event: str) -> list:
+    """Unlock any newly earned achievements and pay their reward once."""
     user = db.get(User, user_id)
     if user is None:
         return []
 
-    unlocked = []
-
-    # Get all achievements
     achievements = db.execute(select(Achievement)).scalars().all()
-
-    # Get already unlocked achievement IDs
     unlocked_ids = set(
         db.execute(
             select(UserAchievement.achievement_id).where(UserAchievement.user_id == user_id)
         ).scalars().all()
     )
 
+    approved_count = None
+    routine_days = None
+    unlocked = []
     for ach in achievements:
         if ach.id in unlocked_ids:
             continue
+        if ach.condition_type == "FIRST_SUBMISSION" and approved_count is None:
+            approved_count = _approved_count(db, user_id)
+        if ach.condition_type == "ROUTINE_MASTER" and routine_days is None:
+            routine_days = _routine_days(db, user_id)
 
-        should_unlock = False
+        if not should_unlock(ach, user, trigger_event, approved_count, routine_days):
+            continue
 
-        if ach.condition_type == "FIRST_SUBMISSION" and trigger_event == "submission_approved":
-            # Check if this is the first approved submission
-            should_unlock = True  # Simplified — in production, check count
+        db.add(UserAchievement(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            achievement_id=ach.id,
+            unlocked_at=datetime.now(timezone.utc),
+        ))
+        try:
+            db.flush()  # unique (user_id, achievement_id) decides a concurrent unlock
+        except IntegrityError:
+            db.rollback()
+            continue
+        unlocked_ids.add(ach.id)
+        if ach.xp_reward > 0:
+            award_xp(db, user_id, ach.xp_reward, "ACHIEVEMENT_UNLOCK", str(ach.id), commit=False)
+        unlocked.append({"slug": ach.slug, "title": ach.title, "xp_reward": ach.xp_reward})
 
-        elif ach.condition_type == "STREAK_X" and trigger_event == "streak_updated":
-            if user.current_streak >= ach.condition_value:
-                should_unlock = True
-
-        elif ach.condition_type == "XP_MILESTONE" and trigger_event in ("xp_awarded", "submission_approved"):
-            if user.lifetime_xp >= ach.condition_value:
-                should_unlock = True
-
-        elif ach.condition_type == "ROUTINE_MASTER" and trigger_event == "routine_completed":
-            # In production, check routine count
-            pass
-
-        if should_unlock:
-            ua = UserAchievement(
-                user_id=user_id,
-                achievement_id=ach.id,
-                unlocked_at=datetime.now(timezone.utc),
-            )
-            db.add(ua)
-            db.commit()
-            # Award XP for achievement
-            if ach.xp_reward > 0:
-                award_xp(db, user_id, ach.xp_reward, "ACHIEVEMENT_UNLOCK", str(ach.id))
-            unlocked.append({"slug": ach.slug, "title": ach.title, "xp_reward": ach.xp_reward})
-
+    db.commit()
     return unlocked

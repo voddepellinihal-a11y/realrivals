@@ -32,14 +32,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(
-        "DELETE FROM xp_transactions WHERE source_id !~* "
-        "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-    )
-    op.alter_column(
-        "xp_transactions",
-        "source_id",
-        type_=sa.dialects.postgresql.UUID(as_uuid=True),
-        existing_type=sa.String(length=128),
-        postgresql_using="source_id::uuid",
+    # Never delete XP history to make a downgrade fit. Non-UUID source ids are
+    # legitimate ledger keys; archive them with the owner before rolling back.
+    raise RuntimeError(
+        "Cannot automatically downgrade 0016: xp_transactions contains composite "
+        "source ids that do not fit a UUID column. Archive/migrate those rows "
+        "with the owner first; no rows were deleted."
     )

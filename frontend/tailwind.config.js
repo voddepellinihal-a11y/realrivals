@@ -10,18 +10,18 @@ export default {
     extend: {
       colors: {
         brand: {
-          // Deep Charcoal / Slate — application background
-          base: "#18181B",
-          // Midnight Navy — cards, modals, elevated surfaces
-          surface: "#0F172A",
-          // Flat borders (no glow)
-          edge: "#1E293B",
-          "edge-strong": "#334155",
-          // Vivid Amber / Yellow — XP progress + primary accents
+          // Graphite — application background
+          base: "#141415",
+          // Raised graphite — cards, modals, elevated surfaces
+          surface: "#1C1C1F",
+          // Flat hairline borders (no glow)
+          edge: "#2B2B30",
+          "edge-strong": "#3F3F46",
+          // Vivid Amber — XP progress + primary accents
           accent: "#F59E0B",
           "accent-soft": "#FBBF24",
           "accent-dim": "#B45309",
-          // Deep Slate Blue — action buttons + challenge highlights
+          // Slate Blue — action buttons + challenge highlights
           action: "#3B82F6",
           "action-dark": "#2563EB",
           "action-soft": "#1D4ED8",

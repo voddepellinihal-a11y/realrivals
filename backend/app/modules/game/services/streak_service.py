@@ -1,10 +1,11 @@
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import today_in_timezone
 from app.models.user import User
 from app.models.streak import Streak
 
@@ -14,25 +15,25 @@ def apply_streak_record(
     user_id,
     group_id=None,
     today: date | None = None,
+    user_timezone: str = "UTC",
 ):
     """Update the group-scoped ``streaks`` row for a user.
 
     Mirrors :func:`update_streak` (which maintains the aggregate streak on the
     ``users`` row) but for the ``streaks`` table, which is scoped per group.
-
-    * No row yet -> create one with a count of 1.
-    * Last qualified yesterday -> the streak continues.
-    * Last qualified today -> nothing changes.
-    * Anything older -> the streak restarts at 1.
+    The row is locked, and the insert is protected by the unique key on
+    ``(user_id, group_id)``: two concurrent approvals cannot create two rows.
     """
-    from app.models.streak import Streak
+    today = today or today_in_timezone(user_timezone)
 
-    today = today or datetime.now(timezone.utc).date()
+    def locked_row():
+        return db.execute(
+            select(Streak).where(
+                Streak.user_id == user_id, Streak.group_id == group_id
+            ).with_for_update()
+        ).scalar_one_or_none()
 
-    streak = db.execute(
-        select(Streak).where(Streak.user_id == user_id, Streak.group_id == group_id)
-    ).scalar_one_or_none()
-
+    streak = locked_row()
     if streak is None:
         streak = Streak(
             id=uuid4(),
@@ -43,8 +44,17 @@ def apply_streak_record(
             last_qualified_date=today,
             updated_at=datetime.now(timezone.utc),
         )
-        db.add(streak)
-        return streak
+        try:
+            # A savepoint keeps a unique-violation from discarding other work
+            # already pending in the caller's transaction.
+            with db.begin_nested():
+                db.add(streak)
+                db.flush()
+            return streak
+        except IntegrityError:
+            streak = locked_row()
+            if streak is None:
+                raise
 
     if streak.last_qualified_date == today:
         pass  # already counted today
@@ -66,28 +76,20 @@ def update_streak(db: Session, user_id, user_timezone: str = "UTC") -> dict:
     if user is None:
         return {"error": "user_not_found"}
 
-    try:
-        tz = ZoneInfo(user_timezone)
-    except Exception:
-        tz = ZoneInfo("UTC")
+    today = today_in_timezone(user_timezone)
 
-    today = datetime.now(tz).date()
-
-    # Update user aggregate streak fields
     if user.last_active_date is None:
         user.current_streak = 1
-        user.longest_streak = max(user.longest_streak, 1)
+        user.longest_streak = max(user.longest_streak or 0, 1)
         user.last_active_date = today
     elif user.last_active_date == today:
-        # Already counted today
-        pass
+        pass  # Already counted today
     elif user.last_active_date == today - timedelta(days=1):
         user.current_streak += 1
         if user.current_streak > user.longest_streak:
             user.longest_streak = user.current_streak
         user.last_active_date = today
     else:
-        # Streak broken
         user.current_streak = 1
         user.last_active_date = today
 

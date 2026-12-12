@@ -15,7 +15,10 @@ import urllib.request
 # Make the backend package importable when this file is run directly.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-BASE = "http://127.0.0.1:8000"
+from tests.verify_safety import ensure_safe_to_mutate
+
+# Refuses to run unless an isolated test database and the explicit gate are set.
+BASE = ensure_safe_to_mutate()
 
 
 def _load_local_env() -> None:

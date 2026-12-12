@@ -1,0 +1,152 @@
+"Build trust before competition. Verify progress before rewarding it. Make real-life improvement the game." — Real-Life Rivals Project Report
+
+---
+
+## 1. Architectural Guardrails and Pre-Execution Setup
+
+Before modifying application code or database migrations, the engineering team must lock down environment boundaries and verify the distinction between database infrastructure and authentication ownership. As noted in the Real-Life Rivals Project Report, Supabase provides the PostgreSQL database and connection pooler (previously reported on port 6543), whereas user registration, Argon2 password hashing, token-based sessions, email verification, and password resets are handled by custom FastAPI logic and the application's email service module (`app/services/email.py`), not by Supabase Auth.
+
+To establish a safe starting baseline, complete the following preparatory steps before entering Phase 1:
+
+1. **Confirm Environment Separation:** Ensure local development, automated CI testing, and any shared staging or production Supabase instances use strictly isolated database credentials and environment variables so verification scripts cannot mutate live data.
+2. **Audit Owner-Controlled Secrets and Email Configuration:** Collect production-ready SMTP credentials or integrated email provider keys, define the sender address and sender name, configure the correct frontend base URL for verification and reset links, and rotate any exposed JWT secrets or seeded-account credentials.
+3. **Verify Baseline Health Probes:** Confirm that `GET /` returns HTTP 200, `GET /health` returns `{"status":"ok"}`, and `GET /health/ready` executes a database `SELECT 1` check and returns `{"status":"ready","database":"connected"}`.
+
+### Checkpoint 0: Environment Readiness Gate
+Progression to Phase 1 requires verified environment isolation and working baseline probes. **Pass Criteria:** Isolated test database confirmed; SMTP or email provider credentials and frontend base URL configured; production JWT secret rotated; baseline health and readiness endpoints return HTTP 200 against the non-production environment.
+
+---
+
+## 2. Phases 1–3: Security, Data Integrity, and Core Workflow Remediation
+
+The security audit in the Real-Life Rivals Project Report establishes that a leaderboard or streak system is meaningless if users can manipulate tokens, bypass ownership checks, double-claim XP, or lose photo proof. Phases 1 through 3 systematically repair account security, transactional reward integrity, and end-to-end submission workflows.
+
+### Phase 1: Account and Session Security
+Phase 1 closes critical authentication and input-validation exposures before any user-facing testing resumes. Execute these steps in order:
+
+1. **Eliminate Password Reset Token Leakage:** Update the forgot-password endpoint so it never returns a working reset token in any API response body; deliver reset tokens exclusively through the configured email service.
+2. **Remove Hardcoded Seeded Passwords:** Strip all hardcoded demo or seeded-account passwords from the codebase and seed scripts, and rotate any previously exposed credentials.
+3. **Harden Onboarding Password Changes:** Enforce proper authentication and current-credential authorization checks on onboarding and profile password-change endpoints so no user can perform an unauthenticated or insecure password overwrite.
+4. **Unify Refresh-Token Storage and Revocation:** Standardize login, token refresh, and logout flows so refresh tokens are stored consistently, rotated or invalidated on logout, and fully revoked upon password reset.
+5. **Restrict CORS and Validate Proof URLs:** Replace permissive CORS settings with an explicit allowlist of trusted frontend origins, and enforce strict scheme and format validation on proof URLs to reject executable or unsafe schemes.
+
+#### Checkpoint 1: Account and Session Security Gate
+Authentication and input boundaries must pass negative security tests before modifying reward logic. **Pass Criteria:** Forgot-password responses contain no reset tokens; zero hardcoded credentials exist in the repository; unauthorized onboarding password changes return `401` or `403`; logged-out or password-reset refresh tokens fail validation; disallowed origins are blocked by CORS; unsafe proof URL schemes (such as executable schemes) are rejected at the API boundary.
+
+### Phase 2: Data, Concurrency, and Reward Integrity
+Phase 2 ensures that peer verification, XP payouts, streaks, and daily routines remain accurate under concurrent student traffic. Because later behavioral features rely on atomic XP ledgers and local-date habit tracking, every item in this phase is a strict prerequisite for Phase 6:
+
+1. **Enforce Assignment Ownership and Prevent Duplicate Submissions:** Verify in the submission creation endpoint that the authenticated user owns the target challenge assignment and block duplicate submissions for the same assignment.
+2. **Align Pending-Review Status Filtering:** Update `GET /groups/{id}/reviews/pending` so its status filter matches the exact status written by submission creation, eliminating invisible or stuck review items.
+3. **Serialize Peer Review Decisions:** Wrap `POST /submissions/{id}/reviews` in database-level row locking or serializable transactions so concurrent peer reviews cannot produce contradictory outcomes.
+4. **Make XP Awards Atomic and Idempotent:** Refactor XP crediting to use atomic database increments and idempotency keys tied to verified approvals, ensuring concurrent requests cannot overwrite balances or pay the same work twice.
+5. **Enforce Unique, Concurrency-Safe Streak Records:** Add database unique constraints and transactional upsert logic to streak records so simultaneous approvals cannot create duplicate streak rows.
+6. **Fix Daily Routine Local-Date Resets:** Replace the historical completed flag on daily routines with a date-evaluated check against the user's local date, governed by a consistent timezone policy across backend and frontend.
+
+#### Checkpoint 2: Data and Reward Integrity Gate
+Concurrent requests must leave balances, reviews, and streaks consistent across local date boundaries. **Pass Criteria:** Attempting to submit proof for another user's assignment returns `403`; duplicate submissions for a single assignment are rejected; `GET /groups/{id}/reviews/pending` returns all newly created pending submissions; simulated concurrent `POST /submissions/{id}/reviews` calls yield exactly one final decision and exactly one atomic XP increment; zero duplicate streak rows exist; daily routines reset accurately at midnight in the user's local timezone.
+
+### Phase 3: Core Workflow Reliability
+Phase 3 repairs the broken media and deep-link paths that currently interrupt the core user journey from registration to peer approval:
+
+1. **Migrate Proof Images to Private Object Storage:** Replace oversized base64 database columns with a private object-storage upload and signed-URL retrieval flow, and ensure the submission upload-URL endpoint points to a valid, active route.
+2. **Fix Verification and Password-Reset Deep Links:** Update React/Vite routing so email verification and password-reset links open the exact target screens directly without falling back to broken or mismatched routes.
+3. **Repair UI-Created Challenge Assignments and Proof Flow:** Ensure challenges created through the frontend UI generate valid user assignments before proof submission is attempted, and verify the Routines view loads its data cleanly.
+4. **Run End-to-End Core Journey Verification:** Execute a full walkthrough in the staging environment covering registration, email verification, login, group creation/joining, challenge creation/assignment, proof image upload, peer review approval, XP award, and streak update.
+
+#### Checkpoint 3: Core Workflow Reliability Gate
+The full student user journey must succeed end-to-end without manual database intervention. **Pass Criteria:** Photo proof uploads succeed for standard mobile image sizes and are retrievable only by authorized group members; clicking verification and reset links in delivered emails opens the intended React screens directly; UI-created challenges complete end-to-end from assignment through peer-approved XP payout with zero console or API errors.
+
+---
+
+## 3. Phases 4–5: Testing Isolation, CI Verification, and Final Security Gate
+
+Before resuming product development in Phase 6, the codebase must pass automated testing isolation, continuous integration enforcement, and a final security review.
+
+### Phase 4: Safe Testing, CI, and Ownership Enforcement
+Automated verification must protect shared databases from accidental mutation and enforce real test execution on every change. Complete these four engineering steps before final security sign-off:
+
+1. **Isolate Verification Scripts from Live Databases:** Update all verification and test scripts to target ephemeral or dedicated test databases exclusively, adding environment guards that abort execution if a production or shared database URL is detected.
+2. **Enable Real Backend and Frontend Tests in CI:** Repair GitHub Actions CI workflows so both backend pytest suites and frontend tests run on every pull request without silent skips.
+3. **Enforce Challenge Publishing and Assignment Ownership:** Add strict creator/admin ownership checks to challenge publishing and assignment endpoints.
+4. **Connect Existing Achievement Conditions and Standardize Timezones:** Wire existing achievement triggers to real verified events and ensure consistent timezone handling across Docker, local development, and Render deployment.
+
+#### Checkpoint 4: Automated CI and Ownership Gate
+Continuous integration must validate both backend and frontend suites cleanly in isolation. **Pass Criteria:** GitHub Actions CI executes full backend and frontend test suites with zero skipped test jobs; test runners refuse to execute against non-test database URLs; non-owners attempting to publish or assign challenges receive `403`; timezone behavior matches across Docker and Render.
+
+### Phase 5: Final Security Review and Production Readiness Sign-Off
+Phase 5 resolves the remaining audit concerns around session lifecycle, migration safety, logging hygiene, and query performance before unlocking product feature work:
+
+1. **Close Remaining Session and Frontend Auth Gaps:** Enforce active-account and email-verification checks during active session use, verify frontend token refresh and logout behavior, and surface dashboard API errors clearly to users.
+2. **Audit Migrations, Logging, and Query Performance:** Verify safe Alembic downgrade behavior across migrations `0001` through `0005` plus new remediation migrations, scrub secrets from application logs, confirm Docker port alignment, and resolve N+1 query patterns on group feeds.
+3. **Revalidate Private Group Isolation and Run Regression Suite:** Test cross-group access attempts across submissions, proof URLs, and reviews, and execute the full security and regression suite.
+
+#### Checkpoint 5: Trust-First Release Gate (Go/No-Go for Phase 6)
+This gate serves as the mandatory boundary between security remediation and new game development. **Pass Criteria:** All 20 numbered security audit findings and additional concerns in the Real-Life Rivals Project Report are verified closed; private group boundaries hold under negative authorization tests; full end-to-end user journeys pass against staging. **Only after passing Checkpoint 5 does Phase 6 begin.**
+
+---
+
+## 4. Phase 6: Immediate Dopamine and Variable Reward Engine (College Core Loop)
+
+With trust and data integrity secured, Phase 6 builds the planned **Game Engine** from the Real-Life Rivals Project Report and embeds neuroscientific reward mechanics designed to eliminate temporal discounting and reward predictability.
+
+Wolfram Schultz's research on dopamine reward prediction error coding demonstrates two critical principles for Real-Life Rivals: first, **temporal discounting** causes dopamine responses to shrink as the delay between an action and its reward grows; second, dopamine neurons fire strongly for **positive reward prediction errors** (outcomes better than predicted), remain at baseline for fully predicted rewards, and show depressed activity for less reward than predicted (negative prediction error). Because Real-Life Rivals requires peer verification for competitive XP—introducing a natural delay between completing a study session and receiving friend approval—the platform must separate immediate emotional celebration from server-verified competitive scoring.
+
+1. **Build the Auditable Game Engine Foundation:** Implement Lifetime XP, Season XP, level progression, leaderboards, and an append-only XP ledger in FastAPI/PostgreSQL. Ensure all reward calculations occur strictly server-side and never trust XP values sent by the frontend.
+2. **Implement Two-Stage Rewards ("Instant Micro-Hit" + "Peer Jackpot"):** Separate immediate reinforcement from delayed social validation without compromising trust.
+   * **Stage 1 (On Submission):** The moment a student submits proof in the React UI, trigger BJ Fogg's **Instant Celebration**—micro-animations, sound or haptic cues, and a visual **"Pending Boost"** indicator on the student's profile or race avatar—delivering immediate positive emotion without touching competitive XP.
+   * **Stage 2 (On Peer Approval):** When a friend approves the submission via `POST /submissions/{id}/reviews`, credit official verified XP to the ledger and push a real-time WebSocket event so the student experiences a second social reward.
+3. **Add Variable "Bonus Drop" Multipliers:** Inside the server-side Game Engine, layer probabilistic bonus drops onto verified approvals—such as unannounced **"Crit" XP multipliers**, random avatar cosmetics, or surprise **"Study Surge"** bonuses. As Nir Eyal's Hooked Model explains, predictable feedback loops do not create craving; variability sustains anticipation and positive prediction-error signaling. Ensure bonus drops act strictly as upside surprises on top of expected base XP rather than unexpected deductions, avoiding negative prediction-error frustration.
+4. **Launch Rotating Campus Novelty and Salience Badges:** Schultz's two-component model shows that dopamine neurons exhibit an initial **salience and novelty** detection response before evaluating reward value. Connect Phase 4 achievement triggers to rotating academic-calendar themes (such as *Syllabus Week Starter*, *Midterm Survivor*, and *Finals Finisher*) and group milestone pop-ups so visual rewards stay novel across the semester.
+
+### Checkpoint 6: Dopamine Loop and Game Engine Gate
+The reward engine must deliver immediate emotional feedback while keeping competitive XP strictly server-controlled. **Pass Criteria:** Server-side XP ledger reconciles 100% with approved submissions; frontend displays instant celebration feedback immediately upon proof submission without inflating unverified XP; variable bonus drops execute deterministically on the backend with auditable ledger entries; seasonal campus badges unlock automatically on verified milestones.
+
+---
+
+## 5. Phase 7: Low-Friction Habit Architecture for Student Schedules
+
+College students operate under volatile schedules—late nights, midterms, and shifting class blocks—where high motivation cannot be sustained daily. BJ Fogg's Behavior Model ($B = MAP$) states that behavior occurs only when **Motivation, Ability, and a Prompt** converge at the same moment, and that relying on motivation fails when willpower dips. Similarly, Phillippa Lally et al.'s 12-week study of 96 university students (predominantly postgraduate, mean age 27) demonstrated that simpler behaviors achieve significantly higher compliance—**93% for drinking water** versus **86% for exercise** and **80% for eating**—and that **situation cues** outperform time-based cues because environmental situations trigger action without constant clock-monitoring.
+
+Phase 7 restructures routines and submissions around student ability, forgiving recovery, and situational anchors:
+
+1. **Add "Tiny Mode" (Minimum Viable Habit Fallback):** Extend SQLAlchemy routine and challenge models with an optional `tiny_fallback` definition and add a one-tap **"Switch to Tiny Mode"** toggle in the React routine view. Following Fogg's Tiny Habits examples (such as *"flossing one tooth or doing two push-ups"*), an intense routine like a full library session or gym workout can fall back to a micro-action like opening a textbook to read one page or doing two push-ups. Completing Tiny Mode awards modest XP while preserving the daily habit loop during exam weeks.
+2. **Implement "Streak Shield" (Weekly Grace Day):** Lally et al. found that **missing a single opportunity** reduced automaticity by an average of only **0.29 points** on the 0–42 SRHI subscale and did not materially derail habit formation (2-day automaticity gain of 0.55 vs. 0.79 for unbroken streaks), whereas Armitage (2005) showed that a full-week lapse harms future performance. Because Fogg emphasizes that *"people change best by feeling good, not by feeling bad"*, extend the concurrency-safe streak model with earnable `grace_tokens` (for example, one Streak Shield earned per week of consistency) that automatically protect a streak across a single missed day.
+3. **Deploy Low-Friction "Proof-Lite" Submissions:** In the Hooked Model, the **Action** phase depends on minimizing effort. While preserving photo/URL proof for competitive friend challenges, add **1-tap in-app study timer completions** and **1-tap honor check-ins** for personal daily routines to maximize daily completion rates.
+4. **Build the Anchor-Based Routine Creator (ABC Flow):** Update onboarding and routine creation to follow Fogg's **Anchor -> Behavior -> Celebration** sequence using campus **situation cues** rather than clock times alone—for example: *"After my morning lecture ends -> review flashcards"* or *"Right after dining hall lunch -> drink a bottle of water"*.
+
+### Checkpoint 7: Student Habit Friction and Recovery Gate
+Student routines must remain resilient during high-stress academic weeks without eroding competitive fairness. **Pass Criteria:** Students can create routines with a situational anchor and a Tiny Mode fallback; switching to Tiny Mode preserves daily habit completion and awards scaled server-side XP; a simulated 1-day gap consumes a `grace_token` cleanly without resetting the streak, while a multi-day lapse without shields resets as designed; Proof-Lite personal check-ins complete in a single tap without breaking competitive group proof rules.
+
+---
+
+## 6. Phase 8: Long-Term Retention, Social Sprints, and Public Launch
+
+Phase 8 completes the original product vision from the Real-Life Rivals Project Report—multiplayer avatar racing, AI challenge generation, notifications, admin moderation, and public deployment—while aligning long-term progress tracking with real habit-formation science.
+
+1. **Launch the 66-Day "Automaticity Meter":** Lally et al. demonstrated that habit formation follows an **asymptotic curve** ($y = a - be^{-cx}$), taking a **median of 66 days** (ranging from 18 to 254 days) to reach 95% of maximum automaticity, with early repetitions yielding the largest gains. Add a non-linear **"Habit Strength %"** meter alongside consecutive streaks so students see rapid early momentum and understand that a single missed day causes only a minor dip rather than erasing weeks of progress.
+2. **Ship Dorm and Study-Squad "Rivalry Sprints" with a Fast Peer-Review Feed:** Deploy the planned **Multiplayer Avatar Race** over WebSockets tailored for **Midterm or Finals Sprints** among roommates and study groups, culminating in season deadlines, final rankings, and **New Year or end-of-season awards for first, second, and third place**. Pair this with a rapid **"Tap to Verify Friends"** feed powered by `GET /groups/{id}/reviews/pending`. Per Eyal's Hooked Model, attaching the app to **internal triggers** (boredom between classes or social curiosity) and encouraging **Investment** (building group history and avatar progress) drives unprompted daily returns.
+3. **Integrate AI Challenge Suggestions (Assistant Only):** Implement the planned **AI Challenge Generation** feature to suggest campus-relevant group and individual challenges across supported categories. Strictly enforce the project report's principle that AI only suggests challenges and never approves proof or awards XP.
+4. **Enable Multi-Channel Notifications and Admin Dashboard:** Roll out in-app, WebSocket, and email notifications tied to situational reminders, pending peer reviews, and Variable Bonus Drops. Build the **Admin Dashboard** with explicit role-based access controls and audit logging for user, group, and challenge moderation.
+5. **Execute Public Deployment and Final Independent Review:** Configure production hosting on Render, verify live email delivery, confirm private Supabase storage and database backups, and pass the final independent security and shipping gate.
+
+### Checkpoint 8: Public Launch and Retention Gate
+All social, AI-assisted, and operational systems must pass final verification before opening to public student cohorts. **Pass Criteria:** Automaticity Meter renders asymptotic progress curves accurately over 66-day windows; WebSocket avatar race updates in real time when `POST /submissions/{id}/reviews` approves proof and resolves season podium awards; AI challenge suggestions cannot bypass assignment or review rules; production email delivery, Render hosting, and Admin moderation logs pass final independent review.
+
+---
+
+## 7. Master Checkpoint Summary Matrix
+
+The table below consolidates the eight sequential phases, mapping each phase's primary engineering deliverables, behavioral or security objectives, and mandatory go/no-go verification gate.
+
+| Phase | Core Deliverables | Primary Objective | Mandatory Exit Checkpoint |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | Isolated test DB, SMTP/provider config, rotated JWT secrets | Establish safe environment boundaries | Health/readiness `200`; zero shared live DB test access |
+| **Phase 1** | Reset-token fix, demo password removal, refresh/logout, CORS, URL validation | Secure accounts, sessions, and inputs | No leaked tokens; invalid origins and unsafe URLs blocked |
+| **Phase 2** | Ownership checks, review locking, atomic XP, unique streaks, local-date resets | Guarantee fair, concurrency-safe rewards | Zero double-payouts or duplicate streaks under concurrency |
+| **Phase 3** | Private object storage, email deep links, UI challenge assignment fix | Stabilize end-to-end user workflows | Photo proof, email links, and UI challenges pass E2E |
+| **Phase 4** | Test DB isolation, real CI suites, challenge ownership, timezone parity | Enforce automated quality and ownership | CI runs all backend/frontend tests with zero skips |
+| **Phase 5** | Session verification checks, migration audit, log scrubbing, N+1 fixes | Close remaining security and scale risks | **Trust Gate:** All 20 audit findings verified closed |
+| **Phase 6** | Game Engine ledger, Two-Stage Rewards, Variable Bonus Drops, Campus Badges | Eliminate temporal discounting and staleness | Instant celebration on submit + auditable server XP drops |
+| **Phase 7** | Tiny Mode fallback, Streak Shield, Proof-Lite, Anchor-Based Routine Builder | Maximize student ability and recovery | 1-tap Tiny/Proof-Lite works; 1-day miss shielded cleanly |
+| **Phase 8** | 66-Day Automaticity Meter, Avatar Race Sprints, AI Suggestions, Launch | Drive unprompted retention and ship | Real-time WebSocket race + live production sign-off |
