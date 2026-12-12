@@ -361,6 +361,10 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission already reviewed")
 
+    from app.modules.game.realtime import publish_leaderboard
+
+    publish_leaderboard()
+
     # Achievements are checked only after the review is committed. A failure
     # here must not undo an already-approved submission.
     try:

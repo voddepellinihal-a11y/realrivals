@@ -2,6 +2,7 @@ export interface LeaderboardEntry {
   rank: number;
   user_id: string;
   username: string;
+  display_name?: string | null;
   level: number;
   xp: number;
   streak: number;
@@ -11,20 +12,30 @@ interface LeaderboardCardProps {
   entries: LeaderboardEntry[];
   currentUserId?: string | null;
   loading?: boolean;
+  live?: boolean;
 }
 
 export default function LeaderboardCard({
   entries,
   currentUserId,
   loading,
+  live,
 }: LeaderboardCardProps) {
   return (
     <div className="rounded-2xl border border-brand-edge bg-brand-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="text-xl font-medium text-white">Leaderboard</h2>
-        <p className="text-xs text-slate-400">
-          Ranked by lifetime XP
-        </p>
+        <div className="flex items-center gap-2">
+          {live && (
+            <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+              Live
+            </span>
+          )}
+          <p className="text-xs text-slate-400">
+            Ranked by lifetime XP
+          </p>
+        </div>
       </div>
 
       {loading ? (

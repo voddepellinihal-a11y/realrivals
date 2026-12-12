@@ -89,6 +89,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [versusChallenges, setVersusChallenges] = useState<VersusChallenge[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+  const [leaderboardLive, setLeaderboardLive] = useState(false);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [showRoutineModal, setShowRoutineModal] = useState(false);
   const [showChallengeModal, setShowChallengeModal] = useState(false);
@@ -412,18 +413,75 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   };
 
-  /** Reload the standings. */
-  const refreshLeaderboard = async () => {
-    setLeaderboardLoading(true);
+  /** Reload the standings. Quiet polls keep the current list on transient errors. */
+  const refreshLeaderboard = async (quiet = false) => {
+    if (!quiet) setLeaderboardLoading(true);
     try {
       const data = await api("/game/leaderboard?scope=lifetime&limit=10");
       setLeaderboard(Array.isArray(data) ? data : []);
     } catch {
-      setLeaderboard([]);
+      if (!quiet) setLeaderboard([]);
     } finally {
-      setLeaderboardLoading(false);
+      if (!quiet) setLeaderboardLoading(false);
     }
   };
+
+  // Live standings over WebSocket, with a quiet REST poll as fallback.
+  useEffect(() => {
+    let socket: WebSocket | null = null;
+    let closed = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const connect = () => {
+      try {
+        socket = new WebSocket(`${protocol}//${window.location.host}/game/leaderboard/live`);
+      } catch {
+        retry = setTimeout(connect, 3000);
+        return;
+      }
+      socket.onopen = () => setLeaderboardLive(true);
+      socket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data as string) as {
+            type?: string;
+            entries?: LeaderboardEntry[];
+          };
+          if (data?.type === "leaderboard" && Array.isArray(data.entries)) {
+            setLeaderboard(data.entries);
+            setLeaderboardLoading(false);
+          }
+        } catch {
+          // Ignore malformed frames; the poll fallback keeps data fresh.
+        }
+      };
+      socket.onclose = () => {
+        setLeaderboardLive(false);
+        if (!closed) retry = setTimeout(connect, 3000);
+      };
+      socket.onerror = () => {
+        try {
+          socket?.close();
+        } catch {
+          // Already closed.
+        }
+      };
+    };
+    connect();
+    const poll = setInterval(() => {
+      void refreshLeaderboard(true);
+    }, 15000);
+    return () => {
+      closed = true;
+      clearInterval(poll);
+      if (retry) clearTimeout(retry);
+      try {
+        socket?.close();
+      } catch {
+        // Already closed.
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleCreateChallenge = async (e: FormEvent) => {
     e.preventDefault();
@@ -955,6 +1013,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           entries={leaderboard}
           currentUserId={profile?.id ?? null}
           loading={leaderboardLoading}
+          live={leaderboardLive}
         />
       </div>
 

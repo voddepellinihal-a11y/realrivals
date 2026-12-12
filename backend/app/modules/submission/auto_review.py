@@ -77,6 +77,7 @@ def _already_paid_for_assignment(db, assignment, submission) -> bool:
 def _approve_one(session_factory, submission_id, now) -> bool:
     from app.modules.game.services.streak_service import apply_streak_record
     from app.modules.game.services.xp_service import award_xp, maybe_bonus_drop
+    from app.modules.game.realtime import publish_leaderboard
 
     db = session_factory()
     try:
@@ -119,6 +120,7 @@ def _approve_one(session_factory, submission_id, now) -> bool:
         apply_streak_record(db, submission.user_id, assignment.group_id, today=today)
         submitter_id = submission.user_id
         db.commit()
+        publish_leaderboard()
     except IntegrityError:
         db.rollback()
         return False

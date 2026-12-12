@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.user import User
 from app.models.xp_transaction import XpTransaction
+from app.modules.game.realtime import publish_leaderboard
 from .level_service import calculate_level
 
 
@@ -101,6 +102,8 @@ def award_xp(db: Session, user_id, amount: int, source_type: str, source_id, com
         raise
 
     new_level = user.level
+    if commit:
+        publish_leaderboard()
     return {
         "awarded": True,
         "amount": amount,

@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Query
+import asyncio
+
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from app.db.session import get_db
 from app.modules.auth.router import get_current_user
@@ -45,6 +47,56 @@ def get_leaderboard_endpoint(
     db: Session = Depends(get_db),
 ) -> list:
     return get_leaderboard(db, scope=scope, limit=limit)
+
+
+@router.websocket("/leaderboard/live")
+async def leaderboard_live(websocket: WebSocket):
+    """Live standings over WebSocket; authenticated with the access cookie."""
+    from app.db.session import SessionLocal
+    from app.modules.auth.router import _decode_access_token
+    from app.modules.game.realtime import hub, leaderboard_snapshot
+
+    token = websocket.cookies.get("access_token")
+    if not token:
+        await websocket.close(code=4401)
+        return
+    try:
+        user_id = _decode_access_token(token)
+    except Exception:
+        await websocket.close(code=4401)
+        return
+
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        valid = user is not None and user.is_active and user.email_verified
+    finally:
+        db.close()
+    if not valid:
+        await websocket.close(code=4401)
+        return
+
+    await websocket.accept()
+    queue = await hub.connect()
+    try:
+        entries = await asyncio.to_thread(leaderboard_snapshot)
+        await websocket.send_json({"type": "leaderboard", "entries": entries})
+
+        async def pump():
+            while True:
+                payload = await queue.get()
+                await websocket.send_json(payload)
+
+        task = asyncio.create_task(pump())
+        try:
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            task.cancel()
+    finally:
+        hub.disconnect(queue)
 
 
 @router.get("/achievements")
