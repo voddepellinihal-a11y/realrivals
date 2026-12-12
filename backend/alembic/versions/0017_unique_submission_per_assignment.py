@@ -1,10 +1,14 @@
-"""one submission per assignment and user
+"""one submission row per assignment attempt
+
+Attempts are explicit: a user may submit more than once for an assignment, but
+each (assignment_id, attempt_number) pair is unique. Existing rows are
+renumbered by submission time; no rows are deleted. XP is still paid at most
+once per assignment by the review endpoint.
 
 Revision ID: 0017
 Revises: 0016
 """
-from alembic import context, op
-import sqlalchemy as sa
+from alembic import op
 
 revision = "0017"
 down_revision = "0016"
@@ -13,22 +17,18 @@ depends_on = None
 
 
 def upgrade() -> None:
-    if not context.is_offline_mode():
-        bind = op.get_bind()
-        duplicates = bind.execute(sa.text(
-            "SELECT assignment_id, user_id, COUNT(*) AS n FROM submissions "
-            "GROUP BY assignment_id, user_id HAVING COUNT(*) > 1"
-        )).fetchall()
-        if duplicates:
-            raise RuntimeError(
-                "Cannot add uq_submission_assignment_user: existing duplicate rows "
-                f"found for {len(duplicates)} assignment/user pairs. Reconcile them "
-                "with the owner before applying this migration; no rows were deleted."
-            )
+    op.execute(
+        "UPDATE submissions AS s SET attempt_number = ranked.rn "
+        "FROM (SELECT id, ROW_NUMBER() OVER ("
+        "PARTITION BY assignment_id ORDER BY submitted_at ASC, id ASC"
+        ") AS rn FROM submissions) AS ranked "
+        "WHERE s.id = ranked.id"
+    )
     op.create_unique_constraint(
-        "uq_submission_assignment_user", "submissions", ["assignment_id", "user_id"]
+        "uq_submission_assignment_attempt", "submissions",
+        ["assignment_id", "attempt_number"],
     )
 
 
 def downgrade() -> None:
-    op.drop_constraint("uq_submission_assignment_user", "submissions", type_="unique")
+    op.drop_constraint("uq_submission_assignment_attempt", "submissions", type_="unique")

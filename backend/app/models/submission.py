@@ -11,7 +11,7 @@ from app.db.base import Base
 class Submission(Base):
     __tablename__ = "submissions"
     __table_args__ = (
-        UniqueConstraint("assignment_id", "user_id", name="uq_submission_assignment_user"),
+        UniqueConstraint("assignment_id", "attempt_number", name="uq_submission_assignment_attempt"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)

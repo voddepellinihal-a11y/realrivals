@@ -265,7 +265,8 @@ class Finding5Cors(unittest.TestCase):
                 _ = settings.cors_origins
 
     def test_allowlist_is_used_with_credentials(self):
-        with patch.object(settings, "CORS_ORIGINS", "https://app.example.com"):
+        with patch.object(settings, "CORS_ORIGINS", "https://app.example.com"), \
+             patch.object(settings, "FRONTEND_URL", ""):
             origins = settings.cors_origins
         self.assertEqual(origins, ["https://app.example.com"])
         app = FastAPI()

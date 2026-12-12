@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, desc
+from sqlalchemy import func, select, desc
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -41,6 +41,16 @@ def load_owned_assignment(db: Session, user, assignment_id, challenge_id=None):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="Assignment already completed")
     return assignment
+
+
+def next_attempt_number(db: Session, assignment_id) -> int:
+    """Next explicit attempt number for an assignment (retries are allowed)."""
+    current_max = db.execute(
+        select(func.max(Submission.attempt_number)).where(
+            Submission.assignment_id == assignment_id
+        )
+    ).scalar()
+    return int(current_max or 0) + 1
 
 
 def _user_timezone(db: Session, user_id) -> str:
@@ -95,21 +105,32 @@ def create_submission(payload: dict, user=Depends(get_current_user), db: Session
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid proof_type. Use photo, text, or link")
 
-    # If it's a data URL (base64), store it directly in proof_text/url? We'll keep it in proof_url as a data URL string.
-    submission = Submission(
-        id=uuid.uuid4(),
-        assignment_id=assignment_id,
-        user_id=user.id,
-        attempt_number=1,
-        proof_url=stored_proof_url or "",
-        proof_type=proof_type,
-        proof_text=proof_text,
-        description=description,
-        status=PENDING_REVIEW,
-        submitted_at=datetime.now(timezone.utc),
-    )
-    db.add(submission)
-    db.commit()
+    submission = None
+    for _attempt_try in range(3):
+        submission = Submission(
+            id=uuid.uuid4(),
+            assignment_id=assignment_id,
+            user_id=user.id,
+            attempt_number=next_attempt_number(db, assignment_id),
+            proof_url=stored_proof_url or "",
+            proof_type=proof_type,
+            proof_text=proof_text,
+            description=description,
+            status=PENDING_REVIEW,
+            submitted_at=datetime.now(timezone.utc),
+        )
+        db.add(submission)
+        try:
+            db.commit()
+            break
+        except IntegrityError:
+            # Concurrent submissions picked the same attempt number; retry
+            # with the next one instead of failing the request.
+            db.rollback()
+            submission = None
+    if submission is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Could not record submission; please retry")
     db.refresh(submission)
     return {
         "id": str(submission.id),
@@ -302,12 +323,30 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
             from app.modules.game.services.streak_service import apply_streak_record
 
             base_xp = challenge.base_xp if challenge else 50
-            award = award_xp(
-                db, submission.user_id, base_xp, "SUBMISSION_APPROVE",
-                submission.id, commit=False,
+            # An assignment pays its XP at most once, even with multiple
+            # attempts: skip the award if any attempt already paid out.
+            attempt_ids = [
+                str(row[0]) for row in db.execute(
+                    select(Submission.id).where(
+                        Submission.assignment_id == assignment.id
+                    )
+                ).all()
+            ]
+            already_paid = bool(
+                attempt_ids and db.execute(
+                    select(XpTransaction.id).where(
+                        XpTransaction.source_type == "SUBMISSION_APPROVE",
+                        XpTransaction.source_id.in_(attempt_ids),
+                    )
+                ).first()
             )
-            if award.get("awarded"):
-                xp_awarded = int(award.get("amount") or 0)
+            if not already_paid:
+                award = award_xp(
+                    db, submission.user_id, base_xp, "SUBMISSION_APPROVE",
+                    submission.id, commit=False,
+                )
+                if award.get("awarded"):
+                    xp_awarded = int(award.get("amount") or 0)
 
             assignment.status = "completed"
             assignment.completed_at = now
