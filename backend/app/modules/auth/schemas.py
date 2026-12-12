@@ -45,6 +45,10 @@ class ProfileUpdateRequest(BaseModel):
     display_name: str | None = Field(default=None, max_length=40)
     username: str | None = Field(default=None, min_length=3, max_length=30)
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    # Catalog avatar id; empty string clears the picture.
+    avatar_id: str | None = None
+    # Phone-uploaded photo as a resized data URL; empty string clears it.
+    avatar_image_data_url: str | None = Field(default=None, max_length=400000)
 
 
 class ChangePasswordRequest(BaseModel):

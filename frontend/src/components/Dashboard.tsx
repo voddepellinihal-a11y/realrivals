@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import VersusCard from "./VersusCard";
 import ProofPreviewModal from "./ProofPreviewModal";
 import BiometricsCard from "./BiometricsCard";
 import LeaderboardCard, { type LeaderboardEntry } from "./LeaderboardCard";
-import { CheckIcon, FlameIcon, PlusIcon, SwordsIcon } from "./icons";
+import { CheckIcon, FlameIcon, PlusIcon, ShieldIcon, StarIcon, SwordsIcon, TargetIcon, ZapIcon } from "./icons";
 
 type Routine = {
   id?: string;
@@ -50,6 +50,9 @@ interface ProfileData {
   id?: string;
   username?: string;
   display_name?: string | null;
+  avatar_id?: string | null;
+  avatar_url?: string | null;
+  has_custom_avatar?: boolean;
   level?: number;
   lifetime_xp?: number;
   season_xp?: number;
@@ -74,6 +77,22 @@ interface ProfileData {
 interface DashboardProps {
   onNavigate: (view: string) => void;
 }
+
+interface AvatarChoice {
+  id: string;
+  name: string;
+  style: string;
+  unlock_level: number;
+}
+
+const AVATAR_STYLES: Record<string, { className: string; Icon: typeof ZapIcon }> = {
+  bolt: { className: "bg-brand-accent text-brand-base", Icon: ZapIcon },
+  flame: { className: "bg-orange-500 text-white", Icon: FlameIcon },
+  star: { className: "bg-amber-300 text-brand-base", Icon: StarIcon },
+  shield: { className: "bg-brand-action text-white", Icon: ShieldIcon },
+  target: { className: "bg-emerald-600 text-white", Icon: TargetIcon },
+  swords: { className: "bg-slate-600 text-white", Icon: SwordsIcon },
+};
 
 const CATEGORIES = ["health", "fitness", "productivity", "mindset", "study", "reading"];
 const PROFILE_TIMEZONES = [
@@ -133,6 +152,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [profileAlias, setProfileAlias] = useState("");
   const [profileUsername, setProfileUsername] = useState("");
   const [profileTimezone, setProfileTimezone] = useState("UTC");
+  const [profileAvatars, setProfileAvatars] = useState<AvatarChoice[]>([]);
+  const [profileAvatarId, setProfileAvatarId] = useState("");
+  const [avatarImageDataUrl, setAvatarImageDataUrl] = useState<string | null>(null);
+  const [avatarVersion, setAvatarVersion] = useState(0);
   const [profileBusy, setProfileBusy] = useState(false);
   const [previewChallengeId, setPreviewChallengeId] = useState<string | null>(null);
   const [previewChallengeTitle, setPreviewChallengeTitle] = useState("");
@@ -641,6 +664,48 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   };
 
+  useEffect(() => {
+    if (!showProfileModal) return;
+    let cancelled = false;
+    api("/user/avatars")
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) setProfileAvatars(data);
+      })
+      .catch(() => {
+        // Picker stays unavailable; other profile fields still save.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showProfileModal]);
+
+  const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = objectUrl;
+      await img.decode();
+      const size = 256;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas unavailable");
+      const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      URL.revokeObjectURL(objectUrl);
+      setAvatarImageDataUrl(canvas.toDataURL("image/jpeg", 0.85));
+    } catch {
+      setError("Could not read that photo — try a JPG or PNG from your gallery");
+    }
+  };
+
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     setProfileBusy(true);
@@ -652,9 +717,12 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           display_name: profileAlias.trim() || null,
           username: profileUsername.trim() || undefined,
           timezone: profileTimezone,
+          avatar_id: profileAvatarId,
+          ...(avatarImageDataUrl !== null ? { avatar_image_data_url: avatarImageDataUrl } : {}),
         },
         "PATCH"
       );
+      setAvatarVersion(Date.now());
       setShowProfileModal(false);
       setMessage("Profile updated");
       await refreshProfile();
@@ -673,6 +741,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const streak = profile?.current_streak ?? 0;
   const displayName = profile?.display_name || profile?.username || "Player";
   const avatarInitial = displayName.trim().charAt(0).toUpperCase() || "P";
+  const avatarStyle = profile?.avatar_url ? AVATAR_STYLES[profile.avatar_url] : undefined;
+  const AvatarStyleIcon = avatarStyle?.Icon;
   const heightCm = profile?.height_cm ?? null;
   const weightKg = profile?.weight_kg ?? null;
   const targetWeightKg = profile?.target_weight_kg ?? null;
@@ -715,9 +785,21 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="mx-auto max-w-7xl px-6 py-5">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand-edge bg-brand-base text-sm font-medium text-slate-200">
-                {avatarInitial}
-              </div>
+              {profile?.has_custom_avatar && profile?.id ? (
+                <img
+                  src={`/user/avatar/${profile.id}?v=${avatarVersion}`}
+                  alt=""
+                  className="h-11 w-11 rounded-lg border border-brand-edge object-cover"
+                />
+              ) : avatarStyle && AvatarStyleIcon ? (
+                <div className={`flex h-11 w-11 items-center justify-center rounded-lg ${avatarStyle.className}`}>
+                  <AvatarStyleIcon size={20} />
+                </div>
+              ) : (
+                <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand-edge bg-brand-base text-sm font-medium text-slate-200">
+                  {avatarInitial}
+                </div>
+              )}
               <div>
                 <h1 className="text-2xl font-medium text-white">{displayName}</h1>
                 <p className="text-sm text-slate-400">Rival · Level {level}</p>
@@ -739,6 +821,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   setProfileAlias(profile?.display_name ?? "");
                   setProfileUsername(profile?.username ?? "");
                   setProfileTimezone(profile?.timezone ?? "UTC");
+                  setProfileAvatarId(profile?.avatar_id ?? "");
+                  setAvatarImageDataUrl(null);
                   setShowProfileModal(true);
                 }}
                 className="rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-brand-action hover:text-white"
@@ -780,11 +864,21 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 style={{ transform: `scaleX(${progressPercent / 100})` }}
               />
               <div
-                className="absolute top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-brand-accent bg-brand-surface text-xs font-medium text-brand-accent"
+                className="absolute top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full border border-brand-accent bg-brand-surface text-xs font-medium text-brand-accent"
                 style={{ left: `${progressPercent}%` }}
                 title={`${progressPercent.toFixed(1)}% to next level`}
               >
-                {avatarInitial}
+                {profile?.has_custom_avatar && profile?.id ? (
+                  <img
+                    src={`/user/avatar/${profile.id}?v=${avatarVersion}`}
+                    alt=""
+                    className="h-full w-full rounded-full object-cover"
+                  />
+                ) : avatarStyle && AvatarStyleIcon ? (
+                  <AvatarStyleIcon size={14} />
+                ) : (
+                  avatarInitial
+                )}
               </div>
             </div>
             <p className="mt-2 text-xs tabular-nums text-slate-400">{progressPercent.toFixed(1)}% to next level</p>
@@ -1489,6 +1583,79 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   ))}
                 </select>
               </div>
+              <div>
+                <label htmlFor="profile-photo" className="text-sm font-medium text-slate-300">Upload from phone</label>
+                <input
+                  id="profile-photo"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFile}
+                  className="mt-1 w-full text-xs text-slate-400 file:mr-3 file:rounded-md file:border file:border-brand-edge file:bg-brand-base file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-300"
+                />
+                {avatarImageDataUrl ? (
+                  <img
+                    src={avatarImageDataUrl}
+                    alt="Profile picture preview"
+                    className="mt-2 h-20 w-20 rounded-lg border border-brand-edge object-cover"
+                  />
+                ) : profile?.has_custom_avatar ? (
+                  <p className="mt-2 text-xs text-slate-400">A phone photo is saved on your profile</p>
+                ) : null}
+              </div>
+              <fieldset>
+                <legend className="text-sm font-medium text-slate-300">Or pick a picture</legend>
+                {profileAvatars.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-400">Pictures unavailable right now</p>
+                ) : (
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={profileAvatarId === ""}
+                      onClick={() => {
+                        setProfileAvatarId("");
+                        setAvatarImageDataUrl("");
+                      }}
+                      className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-3 text-xs transition-colors ${
+                        profileAvatarId === ""
+                          ? "border-brand-accent bg-brand-accent/10 text-white"
+                          : "border-brand-edge text-slate-300 hover:border-brand-edge-strong"
+                      }`}
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-brand-edge bg-brand-base text-sm font-medium text-slate-200">
+                        {avatarInitial}
+                      </span>
+                      None
+                    </button>
+                    {profileAvatars.map((avatar) => {
+                      const style = AVATAR_STYLES[avatar.style];
+                      const Icon = style?.Icon;
+                      const selected = profileAvatarId === avatar.id;
+                      return (
+                        <button
+                          key={avatar.id}
+                          type="button"
+                          aria-pressed={selected}
+                          aria-label={`Profile picture ${avatar.name}`}
+                          onClick={() => {
+                            setProfileAvatarId(avatar.id);
+                            setAvatarImageDataUrl("");
+                          }}
+                          className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-3 text-xs transition-colors ${
+                            selected
+                              ? "border-brand-accent bg-brand-accent/10 text-white"
+                              : "border-brand-edge text-slate-300 hover:border-brand-edge-strong"
+                          }`}
+                        >
+                          <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${style?.className ?? "bg-brand-edge text-slate-200"}`}>
+                            {Icon ? <Icon size={18} /> : avatar.name.charAt(0)}
+                          </span>
+                          {avatar.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </fieldset>
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"

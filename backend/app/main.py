@@ -129,6 +129,15 @@ def startup_event():
         db.close()
     except Exception as e:
         print(f"Warning: seed_achievements failed: {e}")
+    # Seed the built-in profile picture catalog on startup
+    try:
+        from app.modules.auth.avatars import seed_avatars
+        from app.db.session import SessionLocal
+        db = SessionLocal()
+        seed_avatars(db)
+        db.close()
+    except Exception as e:
+        print(f"Warning: seed_avatars failed: {e}")
 
 
 _auto_approve_task = None

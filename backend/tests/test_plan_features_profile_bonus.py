@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
-from app.models.user import User, UserPreference
+from app.models.group import Group, GroupMember
+from app.models.user import Avatar, User, UserPreference
 from app.models.xp_transaction import XpTransaction
 from app.modules.auth import router as auth_router
 from app.modules.auth import schemas
@@ -29,7 +30,7 @@ def make_session():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    Base.metadata.create_all(engine, tables=[User.__table__, UserPreference.__table__, XpTransaction.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, UserPreference.__table__, XpTransaction.__table__, Avatar.__table__, Group.__table__, GroupMember.__table__])
     return sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -99,6 +100,64 @@ class BonusDropTestCase(unittest.TestCase):
         crit_rows = fresh.query(XpTransaction).filter_by(source_type="BONUS_CRIT").all()
         self.assertEqual(len(crit_rows), 1)
         self.assertEqual(crit_rows[0].amount, 25)
+
+
+class ProfilePictureTestCase(unittest.TestCase):
+    TINY_PNG = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+    )
+
+    def test_preset_catalog_seeds_idempotently(self):
+        from app.modules.auth.avatars import list_avatars, seed_avatars
+
+        Session = make_session()
+        db = Session()
+        seed_avatars(db)
+        seed_avatars(db)
+        avatars = list_avatars(db)
+        self.assertEqual(len(avatars), 6)
+        self.assertEqual({a["style"] for a in avatars}, {"bolt", "flame", "star", "shield", "target", "swords"})
+
+    def test_phone_photo_upload_is_stored(self):
+        Session = make_session()
+        db = Session()
+        user = make_user(db, "photouser")
+        result = auth_router._update_profile(
+            schemas.ProfileUpdateRequest(avatar_image_data_url=self.TINY_PNG), user, db
+        )
+        self.assertTrue(result["user"]["has_custom_avatar"])
+        fresh = Session().get(User, user.id)
+        self.assertTrue(fresh.avatar_image.startswith(b"\x89PNG"))
+        self.assertEqual(fresh.avatar_content_type, "image/png")
+
+    def test_non_image_upload_is_rejected(self):
+        Session = make_session()
+        db = Session()
+        user = make_user(db, "baduser")
+        with self.assertRaises(HTTPException) as caught:
+            auth_router._update_profile(
+                schemas.ProfileUpdateRequest(avatar_image_data_url="data:text/html;base64,PHNjcmlwdD4="),
+                user, db,
+            )
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_avatar_image_served_only_to_self_or_shared_group(self):
+        from datetime import datetime, timezone
+
+        Session = make_session()
+        db = Session()
+        owner = make_user(db, "owner")
+        intruder = make_user(db, "outsider")
+        auth_router._update_profile(
+            schemas.ProfileUpdateRequest(avatar_image_data_url=self.TINY_PNG), owner, db
+        )
+        mine = auth_router.get_user_avatar(str(owner.id), owner, db)
+        self.assertEqual(mine.media_type, "image/png")
+        self.assertTrue(mine.body.startswith(b"\x89PNG"))
+        with self.assertRaises(HTTPException) as caught:
+            auth_router.get_user_avatar(str(owner.id), intruder, db)
+        self.assertEqual(caught.exception.status_code, 404)
 
 
 if __name__ == "__main__":

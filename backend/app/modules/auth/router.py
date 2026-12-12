@@ -1,4 +1,7 @@
+import base64
+import binascii
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -13,7 +16,8 @@ from app.db.session import get_db
 from app.modules.auth import schemas, security
 from app.modules.auth.rate_limit import check_rate_limit
 from app.models.auth import AuthSession, EmailVerificationToken, PasswordResetToken
-from app.models.user import User, UserPreference
+from app.models.group import GroupMember
+from app.models.user import Avatar, User, UserPreference
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +31,25 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 # which email addresses exist or whether SMTP is configured.
 GENERIC_RESET_MESSAGE = "If an account exists, a password reset email has been sent."
 GENERIC_VERIFICATION_MESSAGE = "If an account exists, a verification email has been sent."
+AVATAR_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MAX_AVATAR_IMAGE_BYTES = 256 * 1024
+_AVATAR_DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,(.+)$", re.DOTALL)
+
+
+def _decode_avatar_image(value: str) -> tuple[bytes, str]:
+    match = _AVATAR_DATA_URL.match(value.strip())
+    if not match:
+        raise HTTPException(status_code=422, detail="Profile picture must be a PNG, JPEG, or WebP image")
+    content_type, encoded = match.group(1), match.group(2)
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="Profile picture is not valid image data")
+    if len(data) > MAX_AVATAR_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Profile picture is too large (max 256 KB after resize)")
+    if not data:
+        raise HTTPException(status_code=422, detail="Profile picture is empty")
+    return data, content_type
 # Signing key comes from the environment (Render generates one); the fallback
 # in Settings is development-only.
 JWT_SECRET_KEY = settings.JWT_SECRET_KEY
@@ -448,6 +471,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) ->
 
     from app.modules.game.services.level_service import calculate_progress
 
+    avatar = db.get(Avatar, user.avatar_id) if user.avatar_id else None
     progress = calculate_progress(user.lifetime_xp)
 
     return {
@@ -460,6 +484,9 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) ->
             "profile_setup_complete": user.profile_setup_complete,
             "gender": user.gender,
             "avatar_id": str(user.avatar_id) if user.avatar_id else None,
+            "avatar_url": avatar.asset_url if avatar else None,
+            "avatar_name": avatar.name if avatar else None,
+            "has_custom_avatar": user.avatar_image is not None,
             "height_cm": height_cm,
             "weight_kg": weight_kg,
             "target_weight_kg": target_weight_kg,
@@ -542,6 +569,26 @@ def _update_profile(payload: schemas.ProfileUpdateRequest, user: User, db: Sessi
     if payload.display_name is not None:
         alias = payload.display_name.strip()
         user.display_name = alias[:40] or None
+    if payload.avatar_id is not None:
+        if not payload.avatar_id.strip():
+            user.avatar_id = None
+        else:
+            try:
+                avatar_uuid = uuid.UUID(payload.avatar_id)
+            except ValueError:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown avatar")
+            avatar = db.get(Avatar, avatar_uuid)
+            if avatar is None or not avatar.is_active:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown avatar")
+            user.avatar_id = avatar.id
+    if payload.avatar_image_data_url is not None:
+        if not payload.avatar_image_data_url.strip():
+            user.avatar_image = None
+            user.avatar_content_type = None
+        else:
+            image_bytes, content_type = _decode_avatar_image(payload.avatar_image_data_url)
+            user.avatar_image = image_bytes
+            user.avatar_content_type = content_type
     timezone_name = None
     if payload.timezone:
         prefs = _get_prefs(db, user.id)
@@ -559,6 +606,7 @@ def _update_profile(payload: schemas.ProfileUpdateRequest, user: User, db: Sessi
     db.commit()
     db.refresh(user)
     prefs_after = _get_prefs(db, user.id)
+    avatar = db.get(Avatar, user.avatar_id) if user.avatar_id else None
     return {
         "message": "Profile updated.",
         "user": {
@@ -566,6 +614,10 @@ def _update_profile(payload: schemas.ProfileUpdateRequest, user: User, db: Sessi
             "username": user.username,
             "display_name": user.display_name,
             "timezone": timezone_name or (prefs_after.timezone if prefs_after else "UTC"),
+            "avatar_id": str(user.avatar_id) if user.avatar_id else None,
+            "avatar_url": avatar.asset_url if avatar else None,
+            "avatar_name": avatar.name if avatar else None,
+            "has_custom_avatar": user.avatar_image is not None,
         },
     }
 
@@ -579,3 +631,43 @@ def update_profile(payload: schemas.ProfileUpdateRequest, user: User = Depends(g
 @router.patch("/profile")
 def update_auth_profile(payload: schemas.ProfileUpdateRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     return _update_profile(payload, user, db)
+
+
+@user_router.get("/avatars")
+def list_profile_avatars(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list:
+    from app.modules.auth.avatars import list_avatars
+
+    return list_avatars(db)
+
+
+@router.get("/avatars")
+def list_auth_avatars(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list:
+    from app.modules.auth.avatars import list_avatars
+
+    return list_avatars(db)
+
+
+@user_router.get("/avatar/{user_id}")
+def get_user_avatar(user_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
+    """Serve a phone-uploaded profile picture to its owner or shared-group rivals."""
+    try:
+        target_id = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avatar not found")
+    target = db.get(User, target_id)
+    if target is None or not target.avatar_image:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avatar not found")
+    if target.id != user.id:
+        my_groups = set(db.execute(
+            select(GroupMember.group_id).where(GroupMember.user_id == user.id)
+        ).scalars().all())
+        their_groups = set(db.execute(
+            select(GroupMember.group_id).where(GroupMember.user_id == target.id)
+        ).scalars().all())
+        if not (my_groups & their_groups):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avatar not found")
+    return Response(
+        content=bytes(target.avatar_image),
+        media_type=target.avatar_content_type or "image/jpeg",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
