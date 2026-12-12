@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timezone
 import uuid
 
@@ -8,6 +9,23 @@ from sqlalchemy.orm import Session
 from app.models.user import User
 from app.models.xp_transaction import XpTransaction
 from .level_service import calculate_level
+
+
+def bonus_amount_for(submission_id, base_xp: int) -> int:
+    """Deterministic crit bonus: same submission always rolls the same way."""
+    digest = hashlib.sha256(str(submission_id).encode("utf-8")).hexdigest()
+    if int(digest[:8], 16) % 100 < 15:
+        return max(1, int(base_xp) // 2)
+    return 0
+
+
+def maybe_bonus_drop(db: Session, user_id, submission_id, base_xp: int, commit: bool = False) -> int:
+    """Pay the crit bonus (if rolled) as its own auditable ledger entry."""
+    bonus = bonus_amount_for(submission_id, base_xp)
+    if bonus <= 0:
+        return 0
+    result = award_xp(db, user_id, bonus, "BONUS_CRIT", f"{submission_id}:crit", commit=commit)
+    return bonus if result.get("awarded") else 0
 
 
 def award_xp(db: Session, user_id, amount: int, source_type: str, source_id, commit: bool = True) -> dict:

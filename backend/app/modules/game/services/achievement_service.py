@@ -22,6 +22,9 @@ DEFAULT_ACHIEVEMENTS = [
     {"slug": "xp_5000", "title": "Champion", "description": "Earn 5,000 lifetime XP", "category": "xp", "condition_type": "XP_MILESTONE", "condition_value": 5000, "xp_reward": 250},
     {"slug": "xp_10000", "title": "Legend", "description": "Earn 10,000 lifetime XP", "category": "xp", "condition_type": "XP_MILESTONE", "condition_value": 10000, "xp_reward": 500},
     {"slug": "routine_master", "title": "Routine Master", "description": "Complete 50 routines", "category": "routine", "condition_type": "ROUTINE_MASTER", "condition_value": 50, "xp_reward": 200},
+    {"slug": "syllabus_week_starter", "title": "Syllabus Week Starter", "description": "Earn 100 lifetime XP", "category": "campus", "condition_type": "XP_MILESTONE", "condition_value": 100, "xp_reward": 25},
+    {"slug": "midterm_survivor", "title": "Midterm Survivor", "description": "Earn 1,000 lifetime XP", "category": "campus", "condition_type": "XP_MILESTONE", "condition_value": 1000, "xp_reward": 100},
+    {"slug": "finals_finisher", "title": "Finals Finisher", "description": "Earn 5,000 lifetime XP", "category": "campus", "condition_type": "XP_MILESTONE", "condition_value": 5000, "xp_reward": 250},
 ]
 
 

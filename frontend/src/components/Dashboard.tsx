@@ -49,6 +49,7 @@ interface VersusChallenge {
 interface ProfileData {
   id?: string;
   username?: string;
+  display_name?: string | null;
   level?: number;
   lifetime_xp?: number;
   season_xp?: number;
@@ -75,6 +76,11 @@ interface DashboardProps {
 }
 
 const CATEGORIES = ["health", "fitness", "productivity", "mindset", "study", "reading"];
+const PROFILE_TIMEZONES = [
+  "UTC", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
+  "Europe/London", "Europe/Paris", "Europe/Berlin", "Asia/Tokyo", "Asia/Shanghai",
+  "Asia/Kolkata", "Australia/Sydney",
+];
 const PROOF_TYPES = ["photo", "text", "link"];
 
 export default function Dashboard({ onNavigate }: DashboardProps) {
@@ -122,6 +128,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
   // Preview modal state
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileAlias, setProfileAlias] = useState("");
+  const [profileUsername, setProfileUsername] = useState("");
+  const [profileTimezone, setProfileTimezone] = useState("UTC");
+  const [profileBusy, setProfileBusy] = useState(false);
   const [previewChallengeId, setPreviewChallengeId] = useState<string | null>(null);
   const [previewChallengeTitle, setPreviewChallengeTitle] = useState("");
 
@@ -572,13 +583,37 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   };
 
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setProfileBusy(true);
+    setError(null);
+    try {
+      await api(
+        "/user/profile",
+        {
+          display_name: profileAlias.trim() || null,
+          username: profileUsername.trim() || undefined,
+          timezone: profileTimezone,
+        },
+        "PATCH"
+      );
+      setShowProfileModal(false);
+      setMessage("Profile updated");
+      await refreshProfile();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update profile");
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
   // Dynamic XP/level math — the server is the source of truth, with a local
   // fallback that mirrors the canonical service exactly.
   const lifetimeXP = profile?.lifetime_xp ?? 0;
   const level = profile?.level ?? computeLevel(lifetimeXP);
   const { currentLevelXP, nextLevelXP, progressPercent } = resolveProgress(profile, lifetimeXP, level);
   const streak = profile?.current_streak ?? 0;
-  const displayName = profile?.username ?? "Player";
+  const displayName = profile?.display_name || profile?.username || "Player";
   const avatarInitial = displayName.trim().charAt(0).toUpperCase() || "P";
   const heightCm = profile?.height_cm ?? null;
   const weightKg = profile?.weight_kg ?? null;
@@ -599,6 +634,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       setShowRivalModal(false);
       setShowProofModal(false);
       setShowPreviewModal(false);
+      setShowProfileModal(false);
       setEditingChallenge(null);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -640,6 +676,17 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   {cdDays}d {String(cdHours).padStart(2, "0")}:{String(Math.floor((seasonDiff % 3600000) / 60000)).padStart(2, "0")}:{String(Math.floor((seasonDiff % 60000) / 1000)).padStart(2, "0")}
                 </span>
               </div>
+              <button
+                onClick={() => {
+                  setProfileAlias(profile?.display_name ?? "");
+                  setProfileUsername(profile?.username ?? "");
+                  setProfileTimezone(profile?.timezone ?? "UTC");
+                  setShowProfileModal(true);
+                }}
+                className="rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-brand-action hover:text-white"
+              >
+                Profile
+              </button>
               <button
                 onClick={() => onNavigate("routines")}
                 className="rounded-lg border border-brand-edge-strong px-4 py-2 text-xs font-semibold text-slate-300 hover:border-brand-action hover:text-white"
@@ -1326,6 +1373,71 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition hover:bg-brand-action-dark disabled:opacity-60"
                 >
                   {submitProofBusy ? "Submitting…" : "Submit proof"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Profile Modal */}
+      {showProfileModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div role="dialog" aria-modal="true" aria-label="Profile" className="w-full max-w-md rounded-2xl border border-brand-edge bg-brand-surface p-6">
+            <h2 className="text-xl font-medium text-white">Profile</h2>
+            <p className="mt-1 text-xs text-slate-400">Your display alias is shown to your rival instead of your username when set</p>
+            <form className="mt-6 space-y-4" onSubmit={handleSaveProfile}>
+              <div>
+                <label htmlFor="profile-alias" className="text-sm font-medium text-slate-300">Display alias</label>
+                <input
+                  id="profile-alias"
+                  type="text"
+                  maxLength={40}
+                  value={profileAlias}
+                  onChange={(e) => setProfileAlias(e.target.value)}
+                  placeholder="e.g. Night Owl"
+                  className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-username" className="text-sm font-medium text-slate-300">Username</label>
+                <input
+                  id="profile-username"
+                  type="text"
+                  minLength={3}
+                  maxLength={30}
+                  value={profileUsername}
+                  onChange={(e) => setProfileUsername(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-timezone" className="text-sm font-medium text-slate-300">Timezone</label>
+                <select
+                  id="profile-timezone"
+                  value={profileTimezone}
+                  onChange={(e) => setProfileTimezone(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white"
+                >
+                  {PROFILE_TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz}>{tz}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(false)}
+                  className="flex-1 rounded-lg border border-brand-edge-strong px-4 py-3 text-sm font-medium text-slate-300 transition-colors hover:border-slate-500"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={profileBusy}
+                  className="flex-1 rounded-lg bg-brand-action px-4 py-3 font-medium text-white transition-colors hover:bg-brand-action-dark disabled:opacity-60"
+                >
+                  {profileBusy ? "Saving…" : "Save profile"}
                 </button>
               </div>
             </form>

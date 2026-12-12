@@ -13,6 +13,7 @@ class User(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
     username: Mapped[str] = mapped_column(String(length=30), unique=True, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(length=40), nullable=True)
     email: Mapped[str] = mapped_column(String(length=255), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

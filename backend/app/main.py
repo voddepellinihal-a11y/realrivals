@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -128,6 +129,23 @@ def startup_event():
         db.close()
     except Exception as e:
         print(f"Warning: seed_achievements failed: {e}")
+
+
+_auto_approve_task = None
+
+
+@app.on_event("startup")
+async def _start_auto_approve():
+    global _auto_approve_task
+    from app.modules.submission.auto_review import auto_approve_loop
+
+    _auto_approve_task = asyncio.create_task(auto_approve_loop())
+
+
+@app.on_event("shutdown")
+async def _stop_auto_approve():
+    if _auto_approve_task is not None:
+        _auto_approve_task.cancel()
 
 
 @app.get("/health")

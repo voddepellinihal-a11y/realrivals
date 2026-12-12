@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = ""
     SMTP_FROM_NAME: str = "Real-Life Rivals"
     FRONTEND_URL: str = ""
+    # Pending proofs auto-approve after this many hours with no peer review.
+    AUTO_APPROVE_AFTER_HOURS: float = 5
 
     @property
     def database_url(self) -> str:

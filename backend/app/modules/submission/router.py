@@ -212,7 +212,7 @@ def in_group(db: Session, user_id, group_id) -> bool:
 
 def submission_username(db: Session, user_id) -> str | None:
     u = db.get(User, user_id)
-    return u.username if u else None
+    return (u.display_name or u.username) if u else None
 
 
 def usernames_by_id(db: Session, user_ids) -> dict:
@@ -221,7 +221,7 @@ def usernames_by_id(db: Session, user_ids) -> dict:
     if not ids:
         return {}
     rows = db.execute(select(User).where(User.id.in_(ids))).scalars().all()
-    return {row.id: row.username for row in rows}
+    return {row.id: (row.display_name or row.username) for row in rows}
 
 
 @router.get("/challenge/{challenge_id}/submissions")
@@ -319,7 +319,7 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
         db.add(review)
         submission.status = decision
         if decision == APPROVED:
-            from app.modules.game.services.xp_service import award_xp
+            from app.modules.game.services.xp_service import award_xp, maybe_bonus_drop
             from app.modules.game.services.streak_service import apply_streak_record
 
             base_xp = challenge.base_xp if challenge else 50
@@ -347,6 +347,9 @@ def review_submission(submission_id: str, payload: dict, user=Depends(get_curren
                 )
                 if award.get("awarded"):
                     xp_awarded = int(award.get("amount") or 0)
+                    xp_awarded += maybe_bonus_drop(
+                        db, submission.user_id, submission.id, base_xp, commit=False
+                    )
 
             assignment.status = "completed"
             assignment.completed_at = now

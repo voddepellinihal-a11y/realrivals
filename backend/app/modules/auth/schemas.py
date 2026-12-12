@@ -40,6 +40,13 @@ class OnboardingRequest(BaseModel):
     avatar_id: str | None = None
 
 
+class ProfileUpdateRequest(BaseModel):
+    # Display alias shown instead of the username when set.
+    display_name: str | None = Field(default=None, max_length=40)
+    username: str | None = Field(default=None, min_length=3, max_length=30)
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)

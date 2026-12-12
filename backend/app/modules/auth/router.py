@@ -133,6 +133,7 @@ def login(payload: schemas.LoginRequest, response: Response, db: Session = Depen
             "id": str(user.id),
             "email": user.email,
             "username": user.username,
+            "display_name": user.display_name,
             "email_verified": user.email_verified,
             "profile_setup_complete": user.profile_setup_complete,
         }
@@ -202,6 +203,7 @@ def refresh(response: Response, refresh_token: str | None = Cookie(default=None)
             "id": str(user.id),
             "email": user.email,
             "username": user.username,
+            "display_name": user.display_name,
             "email_verified": user.email_verified,
             "profile_setup_complete": user.profile_setup_complete,
         }
@@ -379,6 +381,7 @@ def complete_onboarding(payload: schemas.OnboardingRequest, user: User = Depends
             "id": str(user.id),
             "email": user.email,
             "username": user.username,
+            "display_name": user.display_name,
             "email_verified": user.email_verified,
             "profile_setup_complete": user.profile_setup_complete,
         },
@@ -452,6 +455,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) ->
             "id": str(user.id),
             "email": user.email,
             "username": user.username,
+            "display_name": user.display_name,
             "email_verified": user.email_verified,
             "profile_setup_complete": user.profile_setup_complete,
             "gender": user.gender,
@@ -525,3 +529,53 @@ def update_preferences(payload: dict, user: User = Depends(get_current_user), db
 def update_user_preferences(payload: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     """Alias of PATCH /auth/preferences — saves height/weight/target and returns live BMI."""
     return _apply_preferences(payload, user, db)
+
+
+def _update_profile(payload: schemas.ProfileUpdateRequest, user: User, db: Session) -> dict:
+    if payload.username and payload.username != user.username:
+        existing = db.execute(
+            select(User).where(User.username == payload.username, User.id != user.id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
+        user.username = payload.username
+    if payload.display_name is not None:
+        alias = payload.display_name.strip()
+        user.display_name = alias[:40] or None
+    timezone_name = None
+    if payload.timezone:
+        prefs = _get_prefs(db, user.id)
+        if prefs is None:
+            prefs = UserPreference(
+                id=uuid.uuid4(), user_id=user.id, interests={},
+                timezone=payload.timezone, notification_preferences={},
+            )
+            db.add(prefs)
+        else:
+            prefs.timezone = payload.timezone
+        prefs.updated_at = datetime.now(timezone.utc)
+        timezone_name = payload.timezone
+    user.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+    prefs_after = _get_prefs(db, user.id)
+    return {
+        "message": "Profile updated.",
+        "user": {
+            "id": str(user.id),
+            "username": user.username,
+            "display_name": user.display_name,
+            "timezone": timezone_name or (prefs_after.timezone if prefs_after else "UTC"),
+        },
+    }
+
+
+@user_router.patch("/profile")
+def update_profile(payload: schemas.ProfileUpdateRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Profile option: set display alias, username, and timezone."""
+    return _update_profile(payload, user, db)
+
+
+@router.patch("/profile")
+def update_auth_profile(payload: schemas.ProfileUpdateRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    return _update_profile(payload, user, db)

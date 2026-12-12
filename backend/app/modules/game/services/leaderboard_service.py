@@ -31,7 +31,8 @@ def get_leaderboard(db: Session, scope: str = "season", limit: int = 50) -> list
         result.append({
             "rank": rank,
             "user_id": str(user.id),
-            "username": user.username,
+            "username": user.display_name or user.username,
+            "display_name": user.display_name,
             "level": user.level,
             "xp": xp,
             "streak": user.current_streak,

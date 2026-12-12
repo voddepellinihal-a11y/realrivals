@@ -90,7 +90,7 @@ def pending_reviews(group_id: str, user=Depends(get_current_user), db: Session =
     if submitter_ids:
         # One bulk load for the whole feed instead of one query per submitter.
         rows = db.execute(select(User).where(User.id.in_(submitter_ids))).scalars().all()
-        usernames = {row.id: row.username for row in rows}
+        usernames = {row.id: (row.display_name or row.username) for row in rows}
 
     result = []
     for sub, assignment, challenge in visible:
