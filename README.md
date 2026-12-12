@@ -5,19 +5,19 @@ Real-Life Rivals production web application.
 
 ## Documents
 
-1.  [Product Requirements Document](01_PRD.md) --- product vision,
+1.  [Product Requirements Document](real-life-rivals-docs/01_PRD.md) --- product vision,
     roles, features, MVP, and acceptance criteria.
 2.  [Technical Architecture & Technology
-    Stack](02_TECHNICAL_ARCHITECTURE.md) --- architecture, stack,
+    Stack](real-life-rivals-docs/02_TECHNICAL_ARCHITECTURE.md) --- architecture, stack,
     authentication, real-time design, deployment, and scalability.
 3.  [Database Design & API
-    Specification](03_DATABASE_API_SPECIFICATION.md) --- data model,
+    Specification](real-life-rivals-docs/03_DATABASE_API_SPECIFICATION.md) --- data model,
     relationships, REST endpoints, WebSocket events, and business rules.
-4.  [UI/UX & Design System](04_UI_UX_DESIGN_SYSTEM.md) --- visual
+4.  [UI/UX & Design System](real-life-rivals-docs/04_UI_UX_DESIGN_SYSTEM.md) --- visual
     identity, routes, screens, components, animations, and responsive
     requirements.
 5.  [Security, Testing & Production
-    Deployment](05_SECURITY_TESTING_DEPLOYMENT.md) --- authentication
+    Deployment](real-life-rivals-docs/05_SECURITY_TESTING_DEPLOYMENT.md) --- authentication
     security, authorization, privacy, tests, CI/CD, deployment, and
     launch checklist.
 
