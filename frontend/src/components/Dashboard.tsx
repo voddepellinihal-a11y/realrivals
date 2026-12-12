@@ -1028,6 +1028,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 required
                 value={routineTitle}
                 onChange={(e) => setRoutineTitle(e.target.value)}
+                autoFocus
                 aria-label="Routine title"
                 placeholder="e.g. 30-min workout"
                 className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
@@ -1095,6 +1096,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 required
                 value={challengeTitle}
                 onChange={(e) => setChallengeTitle(e.target.value)}
+                autoFocus
                 aria-label="Challenge title"
                 placeholder="e.g. 30-min run"
                 className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
@@ -1178,6 +1180,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <label htmlFor="edit-challenge-title" className="text-sm font-medium text-slate-300">Title</label>
                 <input
                   id="edit-challenge-title"
+                  autoFocus
                   type="text"
                   required
                   value={editTitle}
@@ -1298,6 +1301,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 required
                 value={rivalTitle}
                 onChange={(e) => setRivalTitle(e.target.value)}
+                autoFocus
                 aria-label="Challenge title"
                 placeholder="e.g. Morning Sprint"
                 className="w-full rounded-lg border border-brand-edge bg-brand-base px-4 py-3 text-white placeholder-slate-400 focus:outline-none"
@@ -1374,6 +1378,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <>
                   <input
                     type="file"
+                    autoFocus
                     aria-label="Proof photo"
                     accept="image/*"
                     onChange={handleProofFileChange}
@@ -1450,6 +1455,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <label htmlFor="profile-alias" className="text-sm font-medium text-slate-300">Display alias</label>
                 <input
                   id="profile-alias"
+                  autoFocus
                   type="text"
                   maxLength={40}
                   value={profileAlias}

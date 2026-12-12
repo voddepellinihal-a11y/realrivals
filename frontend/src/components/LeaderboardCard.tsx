@@ -39,13 +39,29 @@ export default function LeaderboardCard({
       </div>
 
       {loading ? (
-        <p className="mt-4 text-sm text-slate-400">Loading standings…</p>
+        <div role="status" aria-busy="true" aria-label="Loading standings" className="mt-4 space-y-3">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-3" aria-hidden="true">
+              <div className="h-4 w-6 rounded bg-brand-edge motion-safe:animate-pulse" />
+              <div className="h-4 flex-1 rounded bg-brand-edge motion-safe:animate-pulse" />
+              <div className="h-4 w-20 rounded bg-brand-edge motion-safe:animate-pulse" />
+            </div>
+          ))}
+          <span className="sr-only">Loading standings…</span>
+        </div>
       ) : entries.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-400">
-          No ranked players yet — finish a routine to claim the top spot
-        </p>
+        <div role="status" className="mt-4 py-8 text-center">
+          <h3 className="text-sm font-medium text-white">No ranked players yet</h3>
+          <p className="mt-1 text-sm text-slate-400">
+            Finish a routine to claim the top spot
+          </p>
+        </div>
       ) : (
-        <ol className="mt-4 border-t border-brand-edge">
+        <ol
+          className="mt-4 border-t border-brand-edge"
+          aria-live="polite"
+          aria-label="Live leaderboard standings"
+        >
           {entries.map((entry) => {
             const isMe = entry.user_id === currentUserId;
             return (
@@ -63,7 +79,7 @@ export default function LeaderboardCard({
                   {entry.rank}
                 </span>
                 <span
-                  className={`flex-1 truncate text-sm ${
+                  className={`min-w-0 flex-1 truncate text-sm ${
                     isMe ? "font-semibold text-white" : "font-medium text-slate-200"
                   }`}
                 >
@@ -79,7 +95,7 @@ export default function LeaderboardCard({
                   Lv {entry.level}
                 </span>
                 <span className="w-20 shrink-0 text-right text-sm font-medium tabular-nums text-brand-accent">
-                  {entry.xp} XP
+                  {entry.xp.toLocaleString()} XP
                 </span>
               </li>
             );
