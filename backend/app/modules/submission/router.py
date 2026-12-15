@@ -157,6 +157,35 @@ def submit_proof(submission_id: str, payload: dict, user=Depends(get_current_use
     return {"id": str(submission.id), "status": submission.status}
 
 
+@router.get("/mine/pending")
+def list_my_pending(user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """My proofs awaiting review — drives the Pending Boost indicator (no XP yet)."""
+    total = db.execute(
+        select(func.count()).select_from(Submission).where(
+            Submission.user_id == user.id, Submission.status == PENDING_REVIEW
+        )
+    ).scalar() or 0
+    rows = db.execute(
+        select(Submission, Challenge)
+        .join(ChallengeAssignment, Submission.assignment_id == ChallengeAssignment.id)
+        .join(Challenge, ChallengeAssignment.challenge_id == Challenge.id)
+        .where(Submission.user_id == user.id, Submission.status == PENDING_REVIEW)
+        .order_by(Submission.submitted_at.desc())
+        .limit(10)
+    ).all()
+    return {
+        "pending_count": int(total),
+        "pending": [
+            {
+                "submission_id": str(sub.id),
+                "challenge_title": challenge.title,
+                "submitted_at": sub.submitted_at.isoformat() if sub.submitted_at else None,
+            }
+            for sub, challenge in rows
+        ],
+    }
+
+
 @router.get("/{submission_id}")
 def get_submission(submission_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     submission = db.get(Submission, submission_id)

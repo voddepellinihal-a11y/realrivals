@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import VersusCard from "./VersusCard";
 import ProofPreviewModal from "./ProofPreviewModal";
 import BiometricsCard from "./BiometricsCard";
@@ -109,6 +109,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [leaderboardLive, setLeaderboardLive] = useState(false);
+  const [pendingBoost, setPendingBoost] = useState(0);
+  const [jackpot, setJackpot] = useState<string | null>(null);
+  const myUserIdRef = useRef<string | null>(null);
+  const myXpRef = useRef<number | null>(null);
+  const jackpotTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [showRoutineModal, setShowRoutineModal] = useState(false);
   const [showChallengeModal, setShowChallengeModal] = useState(false);
@@ -261,6 +266,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         setChallenges(Array.isArray(challengesData) ? challengesData : []);
         setVersusChallenges(Array.isArray(versusData) ? versusData : []);
         await refreshLeaderboard();
+        void loadPendingBoost();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load data");
       }
@@ -449,6 +455,24 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   };
 
+  const loadPendingBoost = async () => {
+    try {
+      const data = await api("/submissions/mine/pending");
+      if (typeof data?.pending_count === "number") setPendingBoost(data.pending_count);
+    } catch {
+      // Indicator only — keep the last known count on transient errors.
+    }
+  };
+
+  useEffect(() => {
+    if (profile?.id) {
+      myUserIdRef.current = profile.id;
+      if (myXpRef.current === null && typeof profile.lifetime_xp === "number") {
+        myXpRef.current = profile.lifetime_xp;
+      }
+    }
+  }, [profile?.id, profile?.lifetime_xp]);
+
   // Live standings over WebSocket, with a quiet REST poll as fallback.
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -472,6 +496,20 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           if (data?.type === "leaderboard" && Array.isArray(data.entries)) {
             setLeaderboard(data.entries);
             setLeaderboardLoading(false);
+            const mine = data.entries.find((entry) => entry.user_id === myUserIdRef.current);
+            if (mine) {
+              const previousXp = myXpRef.current;
+              myXpRef.current = mine.xp;
+              if (previousXp !== null && mine.xp > previousXp) {
+                setJackpot(
+                  `Peer Jackpot — your proof was approved (+${(mine.xp - previousXp).toLocaleString()} XP)`
+                );
+                if (jackpotTimerRef.current) clearTimeout(jackpotTimerRef.current);
+                jackpotTimerRef.current = setTimeout(() => setJackpot(null), 6000);
+                void loadPendingBoost();
+                void refreshProfile();
+              }
+            }
           }
         } catch {
           // Ignore malformed frames; the poll fallback keeps data fresh.
@@ -623,7 +661,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         description: "",
       };
       await api("/submissions", payload);
-      setMessage("Proof submitted! Awaiting rival review.");
+      setMessage("Proof submitted — Pending Boost active until your rival approves");
+      void loadPendingBoost();
       await refreshChallenges();
       setShowProofModal(false);
     } catch (err) {
@@ -810,6 +849,12 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 <FlameIcon size={16} />
                 {streak} day streak
               </span>
+              {pendingBoost > 0 && (
+                <span className="flex items-center gap-1.5 text-sm font-medium text-amber-300">
+                  <span className="h-2 w-2 rounded-full bg-brand-accent motion-safe:animate-pulse" aria-hidden="true" />
+                  Pending Boost ×{pendingBoost}
+                </span>
+              )}
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <span>Season ends in</span>
                 <span className="font-medium tabular-nums text-slate-200">
@@ -920,6 +965,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         {message && (
           <div className="mt-4 border-l-4 border-brand-accent bg-brand-surface/80 px-4 py-3 text-sm font-medium text-brand-accent">
             {message}
+          </div>
+        )}
+        {jackpot && (
+          <div
+            role="status"
+            className="mt-4 rounded-lg border border-brand-accent bg-brand-accent/10 px-4 py-3 text-sm font-medium text-brand-accent"
+          >
+            {jackpot}
           </div>
         )}
       </div>
@@ -1685,6 +1738,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           onClose={() => setShowPreviewModal(false)}
           onApproved={() => {
             setMessage("Proof reviewed!");
+            void loadPendingBoost();
             refreshChallenges();
             refreshProfile();
             refreshLeaderboard();
